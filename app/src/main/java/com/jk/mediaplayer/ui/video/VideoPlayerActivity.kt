@@ -215,7 +215,7 @@ class VideoPlayerActivity : ComponentActivity() {
     private lateinit var libVlcController: LibVlcController
     private lateinit var prefsManager: PreferencesManager
     private lateinit var audioManager: AudioManager
-    private var originalSystemVolume: Int = -1
+    private val originalSystemVolumeByRoute = mutableMapOf<PreferencesManager.AudioOutputRoute, Int>()
     private var videoUriString by mutableStateOf("")
     private var videoPath by mutableStateOf("")
     private var videoTitle by mutableStateOf("")
@@ -277,6 +277,30 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun snapshotOriginalSystemVolumeIfNeeded(route: PreferencesManager.AudioOutputRoute) {
+        if (!::audioManager.isInitialized) return
+        if (!originalSystemVolumeByRoute.containsKey(route)) {
+            try {
+                originalSystemVolumeByRoute[route] = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun restoreOriginalSystemVolumeForCurrentRoute() {
+        if (!::audioManager.isInitialized) return
+        val activeRoute = detectCurrentAudioRoute()
+        val origVol = originalSystemVolumeByRoute.remove(activeRoute) ?: return
+        if (origVol >= 0) {
+            try {
+                if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != origVol) {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, origVol, 0)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun applyLogicalVolume(
         volume: Int,
         route: PreferencesManager.AudioOutputRoute = currentAudioRoute,
@@ -285,20 +309,17 @@ class VideoPlayerActivity : ComponentActivity() {
         val boostAllowed = prefsManager.isVolumeBoostEnabled()
         val effectiveVol = if (boostAllowed) volume.coerceIn(0, 200) else volume.coerceIn(0, 100)
         val maxStream = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        // 0–100% is the device media volume itself, which is the scale the hardware keys move and
-        // the only place a real level change happens. Above that the stream sits at its top step
-        // and the rest of the band is the software boost.
+        // Snapshot the route's pre-player system volume before changing STREAM_MUSIC so we can
+        // restore it cleanly when the viewer leaves or closes the video player.
+        snapshotOriginalSystemVolumeIfNeeded(route)
         val streamTarget = if (effectiveVol >= 100) {
             maxStream
         } else {
             Math.round(effectiveVol / 100f * maxStream).coerceIn(0, maxStream)
         }
         try {
-            if (userInitiated && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != streamTarget) {
+            if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != streamTarget) {
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, streamTarget, 0)
-                // The viewer moved the device volume on purpose, so the value kept for the exit
-                // snapshot must not put it back.
-                originalSystemVolume = -1
             }
         } catch (_: Exception) {
         }
@@ -306,7 +327,9 @@ class VideoPlayerActivity : ComponentActivity() {
         if (::libVlcController.isInitialized) {
             libVlcController.setVolume(engineVol)
         }
-        prefsManager.saveVideoVolumeForRoute(route, effectiveVol)
+        if (userInitiated || effectiveVol != prefsManager.getVideoVolumeForRoute(route)) {
+            prefsManager.saveVideoVolumeForRoute(route, effectiveVol)
+        }
     }
 
     fun handleAudioRouteChange(newRoute: PreferencesManager.AudioOutputRoute) {
@@ -315,8 +338,15 @@ class VideoPlayerActivity : ComponentActivity() {
         val oldVol = getCurrentLogicalVolume()
         prefsManager.saveVideoVolumeForRoute(currentAudioRoute, oldVol)
         currentAudioRoute = newRoute
-        val savedTarget = prefsManager.getVideoVolumeForRoute(newRoute)
-        applyLogicalVolume(savedTarget, newRoute)
+        // Give AudioManager ~150ms to finish switching its active hardware stream to the new
+        // device before snapshotting that route's system volume and applying our saved level.
+        window.decorView.postDelayed({
+            if (!isFinishing && !isDestroyed && currentAudioRoute == newRoute) {
+                snapshotOriginalSystemVolumeIfNeeded(newRoute)
+                val savedTarget = prefsManager.getVideoVolumeForRoute(newRoute)
+                applyLogicalVolume(savedTarget, newRoute)
+            }
+        }, 150L)
     }
 
     private var foregroundMediaSession: MediaSessionCompat? = null
@@ -530,8 +560,6 @@ class VideoPlayerActivity : ComponentActivity() {
             pipFilter,
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        val amInit = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        originalSystemVolume = amInit.getStreamVolume(AudioManager.STREAM_MUSIC)
         hideSystemUI()
         initForegroundMediaSession()
 
@@ -1044,6 +1072,18 @@ class VideoPlayerActivity : ComponentActivity() {
         val savedModeStr = prefsManager.getVideoResizeMode(currentKey) ?: prefsManager.getDefaultResizeMode()
         val savedMode = LibVlcController.ResizeMode.fromString(savedModeStr)
         libVlcController.setResizeMode(savedMode)
+
+        // Restore this audio route's saved video volume whenever returning to the foreground
+        // after onStop() restored the phone's system volume.
+        if (!returningFromBackground && !isInPictureInPictureMode) {
+            val activeRoute = detectCurrentAudioRoute()
+            currentAudioRoute = activeRoute
+            if (!originalSystemVolumeByRoute.containsKey(activeRoute)) {
+                snapshotOriginalSystemVolumeIfNeeded(activeRoute)
+                val savedRouteVol = prefsManager.getVideoVolumeForRoute(activeRoute)
+                applyLogicalVolume(savedRouteVol, activeRoute)
+            }
+        }
         resumeTrigger++
 
         val shouldPlay = if (returningFromBackground) libVlcController.isPlaying.value else wasPlayingBeforePause
@@ -1093,6 +1133,12 @@ class VideoPlayerActivity : ComponentActivity() {
         }
         val wasInPip = isInPipMode
         isInPipMode = false
+        if (!isInPictureInPictureMode) {
+            // Save the active route's video volume and restore the device's original system volume
+            // whenever leaving the player (Home, app switch, or closing).
+            prefsManager.saveVideoVolumeForRoute(currentAudioRoute, getCurrentLogicalVolume())
+            restoreOriginalSystemVolumeForCurrentRoute()
+        }
         libVlcController.pause()
         abandonAudioFocus()
         if (wasInPip) {
@@ -1469,12 +1515,8 @@ class VideoPlayerActivity : ComponentActivity() {
         if (current > 0 && saveKey.isNotEmpty()) {
             prefsManager.saveVideoResumePosition(saveKey, current)
         }
-        if (originalSystemVolume >= 0 && !isBackgroundAudioRunning) {
-            try {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, originalSystemVolume, 0)
-            } catch (_: Exception) {}
-        }
         if (!isBackgroundAudioRunning) {
+            restoreOriginalSystemVolumeForCurrentRoute()
             libVlcController.release()
         }
     }
