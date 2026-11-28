@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.view.Gravity
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
 
@@ -27,6 +28,9 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
     private var sarNum: Int = 1
     private var sarDen: Int = 1
 
+    val isSurfaceValid: Boolean
+        get() = videoSurface.holder.surface?.isValid == true
+
     var isInPipMode: Boolean = false
         set(value) {
             if (field != value) {
@@ -36,6 +40,8 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
         }
 
     var onBoundsUpdated: ((fitW: Int, fitH: Int) -> Unit)? = null
+    var onSurfaceAvailable: (() -> Unit)? = null
+    var onSurfaceLost: (() -> Unit)? = null
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -47,6 +53,21 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
             subtitleSurface,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER)
         )
+        videoSurface.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                onSurfaceAvailable?.invoke()
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                if (width > 0 && height > 0) {
+                    applyFittedLayout()
+                }
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                onSurfaceLost?.invoke()
+            }
+        })
     }
 
     fun setVideoDimensions(width: Int, height: Int, sarNum: Int = 1, sarDen: Int = 1) {

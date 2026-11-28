@@ -220,6 +220,8 @@ class VideoPlayerActivity : ComponentActivity() {
     private var videoPath by mutableStateOf("")
     private var videoTitle by mutableStateOf("")
     var hasInitiatedPlayback: Boolean = false
+    var pendingSurfaceReattachResync: Boolean = false
+    var pendingSurfaceResumePlay: Boolean = false
 
     private var activeIndex by mutableIntStateOf(0)
     private var currentTitle by mutableStateOf("")
@@ -944,7 +946,7 @@ class VideoPlayerActivity : ComponentActivity() {
 
     private var audioFocusRequest: android.media.AudioFocusRequest? = null
 
-    private fun requestAudioFocus() {
+    fun requestAudioFocus() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val playbackAttributes = android.media.AudioAttributes.Builder()
                 .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
@@ -1050,17 +1052,27 @@ class VideoPlayerActivity : ComponentActivity() {
         foregroundMediaSession?.isActive = true
         updateForegroundPlaybackState(libVlcController.isPlaying.value)
         updateForegroundMetadata()
+        val shouldPlay = if (returningFromBackground) libVlcController.isPlaying.value else wasPlayingBeforePause
         if (returningFromBackground) {
             surfaceResyncToken++
-            // Post by one frame so the SurfaceView's SurfaceHolder finishes surfaceCreated()
-            // before re-attaching, preventing NdkMediaCodec flush errors and double seeks.
-            window.decorView.post {
-                if (!isFinishing && !isDestroyed && !isBackgroundAudioRunning) {
-                    libVlcController.reattachVideoLayout(resyncKeyframe = true)
-                }
+            if (!libVlcController.reattachVideoLayout(resyncKeyframe = true)) {
+                pendingSurfaceReattachResync = true
+                pendingSurfaceResumePlay = shouldPlay
+            } else {
+                pendingSurfaceReattachResync = false
+                pendingSurfaceResumePlay = false
             }
         } else {
-            libVlcController.reattachVideoLayout(resyncKeyframe = false)
+            if (!libVlcController.reattachVideoLayout(resyncKeyframe = false)) {
+                if (hasInitiatedPlayback) {
+                    surfaceResyncToken++
+                    pendingSurfaceReattachResync = true
+                    pendingSurfaceResumePlay = shouldPlay
+                }
+            } else {
+                pendingSurfaceReattachResync = false
+                pendingSurfaceResumePlay = false
+            }
         }
         val savedB = prefsManager.getVideoBrightness()
         if (savedB >= 0f) {
@@ -1086,12 +1098,13 @@ class VideoPlayerActivity : ComponentActivity() {
         }
         resumeTrigger++
 
-        val shouldPlay = if (returningFromBackground) libVlcController.isPlaying.value else wasPlayingBeforePause
-        if (shouldPlay) {
-            requestAudioFocus()
-            libVlcController.play()
-        } else {
-            libVlcController.refreshPausedFrame()
+        if (!pendingSurfaceReattachResync) {
+            if (shouldPlay) {
+                requestAudioFocus()
+                libVlcController.play()
+            } else {
+                libVlcController.refreshPausedFrame()
+            }
         }
     }
 
@@ -1986,28 +1999,41 @@ fun GestureVideoPlayerScreen(
                     }
 
                     // Wait for the SurfaceView's native Surface to be created before starting
-                    // playback so MediaCodec binds immediately and audio never races ahead of video.
-                    val holder = videoSurface.holder
-                    if (holder.surface?.isValid != true) {
-                        val callback = object : android.view.SurfaceHolder.Callback {
-                            override fun surfaceCreated(h: android.view.SurfaceHolder) {
-                                h.removeCallback(this)
-                                post { onSurfaceReady() }
+                    // playback or re-attaching after Home/Background Audio, and detach cleanly
+                    // on surfaceDestroyed so MediaCodec never paints to a dead ANativeWindow.
+                    onSurfaceLost = {
+                        controller.detachVideoLayout(this)
+                    }
+                    onSurfaceAvailable = {
+                        val act = ctx as? VideoPlayerActivity
+                        if (act?.hasInitiatedPlayback != true) {
+                            post { onSurfaceReady() }
+                        } else if (!act.isFinishing && !act.isDestroyed && !VideoPlayerActivity.isBackgroundAudioRunning) {
+                            val needResume = act.pendingSurfaceResumePlay
+                            val needResync = act.pendingSurfaceReattachResync
+                            act.pendingSurfaceReattachResync = false
+                            act.pendingSurfaceResumePlay = false
+                            controller.reattachVideoLayout(resyncKeyframe = needResync)
+                            if (needResume) {
+                                act.requestAudioFocus()
+                                controller.play()
+                            } else {
+                                controller.refreshPausedFrame()
                             }
-                            override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
-                            override fun surfaceDestroyed(h: android.view.SurfaceHolder) {}
                         }
-                        holder.addCallback(callback)
+                    }
+                    if (isSurfaceValid) {
+                        post { onSurfaceReady() }
+                    } else {
                         postDelayed({
-                            holder.removeCallback(callback)
                             onSurfaceReady()
                         }, 250L)
-                    } else {
-                        post { onSurfaceReady() }
                     }
                 }
             },
             onRelease = { releasedLayout ->
+                releasedLayout.onSurfaceAvailable = null
+                releasedLayout.onSurfaceLost = null
                 if (videoSurfaceLayout === releasedLayout) {
                     videoSurfaceLayout = null
                 }
@@ -2018,18 +2044,19 @@ fun GestureVideoPlayerScreen(
                 .onSizeChanged { videoContainerSize = it }
         )
 
-        // Brief visual veil only when returning from detached Background Audio mode so
-        // MediaCodec's initial IDR keyframe warmup never exposes raw gray P-frames.
+        // Visual veil when returning from detached Background Audio or recreated Surface so
+        // MediaCodec's initial IDR keyframe warmup never exposes raw gray/green P-frames.
+        val isResyncingVideo by controller.isResyncingVideo.collectAsState()
         var showResyncMask by remember { mutableStateOf(false) }
         LaunchedEffect(surfaceResyncToken) {
             if (surfaceResyncToken > 0) {
                 showResyncMask = true
-                kotlinx.coroutines.delay(360L)
+                kotlinx.coroutines.delay(220L)
                 showResyncMask = false
             }
         }
         AnimatedVisibility(
-            visible = showResyncMask,
+            visible = showResyncMask || isResyncingVideo,
             enter = EnterTransition.None,
             exit = fadeOut(animationSpec = tween(220)),
             modifier = Modifier.fillMaxSize()

@@ -50,6 +50,9 @@ class LibVlcController(
     private val _isBuffering = MutableStateFlow(true)
     val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
 
+    private val _isResyncingVideo = MutableStateFlow(false)
+    val isResyncingVideo: StateFlow<Boolean> = _isResyncingVideo.asStateFlow()
+
     private val _encounteredError = MutableStateFlow<String?>(null)
     val encounteredError: StateFlow<String?> = _encounteredError.asStateFlow()
 
@@ -124,6 +127,9 @@ class LibVlcController(
 
     private var bufferingJob: kotlinx.coroutines.Job? = null
     private var playbackWatchdogJob: kotlinx.coroutines.Job? = null
+    private var resyncSeekJob: kotlinx.coroutines.Job? = null
+    private var resyncClearJob: kotlinx.coroutines.Job? = null
+    private var awaitResyncFrame: Boolean = false
     private var hasEverPlayed: Boolean = false
     private var playbackStartTimeMs: Long = 0L
 
@@ -205,6 +211,12 @@ class LibVlcController(
                     playbackWatchdogJob?.cancel()
                     playbackWatchdogJob = null
                     _isBuffering.value = false
+                    if (awaitResyncFrame && resyncSeekJob?.isActive != true) {
+                        awaitResyncFrame = false
+                        resyncClearJob?.cancel()
+                        resyncClearJob = null
+                        _isResyncingVideo.value = false
+                    }
                     if (wasFirstFrame && attachedLayout != null) {
                         applyResizeMode()
                     }
@@ -221,6 +233,12 @@ class LibVlcController(
                 val curH = getVideoHeight()
                 if (curW > 0 && curH > 0) {
                     _videoSize.value = Pair(curW, curH)
+                }
+                if (awaitResyncFrame && mediaPlayer?.isPlaying != true && resyncSeekJob?.isActive != true) {
+                    awaitResyncFrame = false
+                    resyncClearJob?.cancel()
+                    resyncClearJob = null
+                    _isResyncingVideo.value = false
                 }
             }
             MediaPlayer.Event.ESAdded -> {
@@ -331,9 +349,9 @@ class LibVlcController(
         val audioOutputOption = "--aout=android_audiotrack"
         val stretchOption = if (isVideoFlow) "--audio-time-stretch" else "--no-audio-time-stretch"
         val hwDecodeOption = if (isVideoFlow) "--avcodec-hw=any" else "--avcodec-hw=none"
-        // Give local video 600 ms preroll so MediaCodec's first keyframe aligns cleanly with
-        // AudioTrack's initial PTS (preventing audio starting before the picture appears).
-        val localFileCachingMs = if (isVideoFlow) 600 else 1200
+        // Give local video 900 ms preroll so MediaCodec's first keyframe aligns cleanly with
+        // AudioTrack's initial PTS and prevents read underruns on high-bitrate MKVs.
+        val localFileCachingMs = if (isVideoFlow) 900 else 1200
         val primaryOptions = arrayListOf(
             audioOutputOption,
             hwDecodeOption,            // Software audio decoding for music avoids MediaCodec init clicks
@@ -346,6 +364,8 @@ class LibVlcController(
                 listOf(
                     "--no-video-title-show",   // Prevents freetype/Fontconfig init on frame 1 when subtitles are off
                     "--no-avcodec-corrupted",  // Drop unreferenced/corrupted frames instead of showing gray macroblocks
+                    "--drop-late-frames",      // Drop late frames after buffering/seek instead of glitching
+                    "--skip-frames",           // Allow decoder to skip to next clean keyframe on underruns
                     "--sub-text-scale=100",    // Crisp high-resolution subtitles
                     "--subsdec-encoding=UTF-8",// Universal UTF-8 subtitle decoding (prevents boxes/tofu on non-English scripts)
                     subtitleMarginOption(),    // Density-aware bottom margin keeps cues clear of the seek bar
@@ -361,6 +381,8 @@ class LibVlcController(
             "--avcodec-hw=any",
             "--avcodec-hw=none",
             "--no-avcodec-corrupted",
+            "--drop-late-frames",
+            "--skip-frames",
             "--network-caching=1000",
             "--audio-time-stretch",
             "--no-audio-time-stretch",
@@ -489,9 +511,12 @@ class LibVlcController(
         }
     }
 
-    fun reattachVideoLayout(resyncKeyframe: Boolean = false) {
-        val layout = attachedLayout ?: return
-        val player = mediaPlayer ?: return
+    fun reattachVideoLayout(resyncKeyframe: Boolean = false): Boolean {
+        val layout = attachedLayout ?: return false
+        val player = mediaPlayer ?: return false
+        if (!layout.isSurfaceValid) {
+            return false
+        }
         val vout = player.vlcVout
         try {
             val wasDetached = !vout.areViewsAttached()
@@ -502,16 +527,34 @@ class LibVlcController(
             }
             player.setVideoTrackEnabled(true)
             applyResizeMode()
-            // Re-attaching a surface mid-GOP (e.g. returning from background audio) makes hardware
-            // decoders paint gray P/B-frames until the next natural I-frame arrives. A micro-seek
-            // to the current timestamp snaps the demuxer to the nearest keyframe immediately.
-            if (resyncKeyframe || wasDetached) {
+            // Re-attaching a surface mid-GOP (e.g. returning from background audio or app switch)
+            // makes hardware decoders paint gray/green P/B-frames until the next natural I-frame.
+            // Wait briefly for setVideoTrackEnabled(true) to re-open MediaCodec, then snap to the
+            // nearest keyframe while keeping the resync veil up until a clean frame arrives.
+            if (resyncKeyframe || (wasDetached && hasEverPlayed)) {
                 val curTime = player.time
                 if (curTime > 0L) {
-                    player.time = curTime
+                    awaitResyncFrame = true
+                    _isResyncingVideo.value = true
+                    resyncSeekJob?.cancel()
+                    resyncClearJob?.cancel()
+                    resyncSeekJob = progressScope.launch {
+                        delay(80L)
+                        try {
+                            val liveTime = player.time.takeIf { it > 0L } ?: curTime
+                            player.time = liveTime
+                        } catch (_: Throwable) {}
+                    }
+                    resyncClearJob = progressScope.launch {
+                        delay(900L)
+                        awaitResyncFrame = false
+                        _isResyncingVideo.value = false
+                    }
                 }
             }
+            return true
         } catch (_: Throwable) {
+            return false
         }
     }
 
@@ -703,13 +746,14 @@ class LibVlcController(
                 media.addOption(":demux=avformat,any")
             }
 
+            if (isVideoFlow) {
+                // Accurate keyframe seek for all seeks, buffering recoveries, and resyncs prevents
+                // gray/green P-frame smearing on both local MKV/MP4 files and HTTP streams.
+                media.addOption(":no-input-fast-seek")
+            }
             if (resumePositionMs > 1000L) {
                 val startSec = resumePositionMs / 1000L
                 media.addOption(":start-time=$startSec")
-                if (isVideoFlow) {
-                    // Accurate keyframe seek on resume prevents gray P-frame smearing on HTTP/MKV streams.
-                    media.addOption(":no-input-fast-seek")
-                }
                 pendingResumePositionMs = 0L
             } else {
                 pendingResumePositionMs = resumePositionMs
@@ -740,7 +784,7 @@ class LibVlcController(
                 // Ogg Opus/Vorbis files commonly pack 1,000 ms of audio per Ogg page; a 400 ms
                 // cache starves and triggers AudioTrack resync clicks on pause/resume. 1,200 ms
                 // accommodates full Ogg pages cleanly across all music formats.
-                val localFileCachingMs = if (isVideoFlow) 600 else 1200
+                val localFileCachingMs = if (isVideoFlow) 900 else 1200
                 media.addOption(":file-caching=$localFileCachingMs")
             }
             if (isVideoFlow) {
@@ -1428,6 +1472,12 @@ class LibVlcController(
     fun release() {
         playbackWatchdogJob?.cancel()
         playbackWatchdogJob = null
+        resyncSeekJob?.cancel()
+        resyncSeekJob = null
+        resyncClearJob?.cancel()
+        resyncClearJob = null
+        awaitResyncFrame = false
+        _isResyncingVideo.value = false
         stopProgressUpdates()
         cancelVolumeRamp()
         pendingPause = false
