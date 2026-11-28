@@ -1001,7 +1001,6 @@ class VideoPlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        libVlcController.reattachVideoLayout()
     }
 
     override fun onResume() {
@@ -1020,8 +1019,16 @@ class VideoPlayerActivity : ComponentActivity() {
         updateForegroundMetadata()
         if (returningFromBackground) {
             surfaceResyncToken++
+            // Post by one frame so the SurfaceView's SurfaceHolder finishes surfaceCreated()
+            // before re-attaching, preventing NdkMediaCodec flush errors and double seeks.
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed && !isBackgroundAudioRunning) {
+                    libVlcController.reattachVideoLayout(resyncKeyframe = true)
+                }
+            }
+        } else {
+            libVlcController.reattachVideoLayout(resyncKeyframe = false)
         }
-        libVlcController.reattachVideoLayout(resyncKeyframe = returningFromBackground)
         val savedB = prefsManager.getVideoBrightness()
         if (savedB >= 0f) {
             val lp = window.attributes

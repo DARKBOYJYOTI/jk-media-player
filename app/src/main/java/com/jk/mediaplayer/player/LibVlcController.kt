@@ -713,13 +713,11 @@ class LibVlcController(
                 ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".alac", ".dsd"
             ).any { path.endsWith(it, true) }
             if (isOnlineStream) {
-                // Audio-only playback has no video track to open, so no :no-video option is
-                // needed. A short cache plus HTTP reconnect starts the song faster and survives a
-                // dropped connection that otherwise looks like an endless buffer.
-                media.addOption(":network-caching=${if (audioOnly) 800 else 2000}")
-                if (audioOnly) {
-                    media.addOption(":http-reconnect")
-                }
+                // Audio-only streams use an 800 ms cache for instant start; HD online videos
+                // (e.g. 1080p MKV over HTTP) need a 5 s buffer to prevent PCR-too-late underruns
+                // and mid-GOP MediaCodec flushes.
+                media.addOption(":network-caching=${if (audioOnly) 800 else 5000}")
+                media.addOption(":http-reconnect")
                 httpHeaders["User-Agent"]?.let { media.addOption(":http-user-agent=$it") }
                 httpHeaders["Referer"]?.let { media.addOption(":http-referrer=$it") }
                 if (!username.isNullOrBlank()) {
@@ -780,6 +778,12 @@ class LibVlcController(
                     else -> Pair(true, false)
                 }
                 media.setHWDecoderEnabled(hwEnabled, forceHW)
+                if (hwEnabled) {
+                    // Prefer MediaCodec JNI over NdkMediaCodec to avoid Qualcomm OMX
+                    // NdkMediaCodec flush error (-38) macroblocks on seek/buffering/resume,
+                    // while keeping NDK and software decoders as automatic fallbacks.
+                    media.addOption(":codec=mediacodec_jni,mediacodec_ndk,all")
+                }
 
                 when (deint) {
                     "YADIF" -> {
