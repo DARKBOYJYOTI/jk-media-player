@@ -428,14 +428,22 @@ class VideoPlayerActivity : ComponentActivity() {
 
     internal var videoSourceRect: android.graphics.Rect? = null
 
+    private fun computePipAspectRational(): Rational {
+        val track = libVlcController.mediaPlayer?.currentVideoTrack
+        val w = track?.width?.takeIf { it > 0 } ?: libVlcController.videoSize.value.first.takeIf { it > 0 } ?: 16
+        val h = track?.height?.takeIf { it > 0 } ?: libVlcController.videoSize.value.second.takeIf { it > 0 } ?: 9
+        val aspect = w.toFloat() / h.toFloat()
+        return when {
+            aspect > 2.38f -> Rational(238, 100)
+            aspect < 0.42f -> Rational(42, 100)
+            else -> Rational(w, h)
+        }
+    }
+
     fun enterPipMode() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val track = libVlcController.mediaPlayer?.currentVideoTrack
-                val w = track?.width?.takeIf { it > 0 } ?: libVlcController.videoSize.value.first.takeIf { it > 0 } ?: 16
-                val h = track?.height?.takeIf { it > 0 } ?: libVlcController.videoSize.value.second.takeIf { it > 0 } ?: 9
-                val aspect = w.toFloat() / h.toFloat()
-                val rational = if (aspect in 0.42f..2.38f) Rational(w, h) else Rational(16, 9)
+                val rational = computePipAspectRational()
                 val builder = PictureInPictureParams.Builder()
                     .setAspectRatio(rational)
                     .setActions(buildPipActions())
@@ -458,11 +466,7 @@ class VideoPlayerActivity : ComponentActivity() {
     fun updatePipParams() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val track = libVlcController.mediaPlayer?.currentVideoTrack
-                val w = track?.width?.takeIf { it > 0 } ?: libVlcController.videoSize.value.first.takeIf { it > 0 } ?: 16
-                val h = track?.height?.takeIf { it > 0 } ?: libVlcController.videoSize.value.second.takeIf { it > 0 } ?: 9
-                val aspect = w.toFloat() / h.toFloat()
-                val rational = if (aspect in 0.42f..2.38f) Rational(w, h) else Rational(16, 9)
+                val rational = computePipAspectRational()
                 val builder = PictureInPictureParams.Builder()
                     .setAspectRatio(rational)
                     .setActions(buildPipActions())
@@ -491,6 +495,7 @@ class VideoPlayerActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        libVlcController.setPipMode(isInPictureInPictureMode)
         if (!isInPictureInPictureMode) {
             if (isFinishing || isDestroyed) {
                 libVlcController.pause()

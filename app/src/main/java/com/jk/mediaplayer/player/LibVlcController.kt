@@ -515,6 +515,11 @@ class LibVlcController(
         }
     }
 
+    /** Updates whether the container is currently in PiP mode so PiP resizing stays MATCH_PARENT smooth. */
+    fun setPipMode(inPip: Boolean) {
+        attachedLayout?.isInPipMode = inPip
+    }
+
     /** Updates LibVLC's output window dimensions whenever the video container resizes (e.g. PiP or rotation). */
     fun updateVideoWindowSize(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return

@@ -27,6 +27,14 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
     private var sarNum: Int = 1
     private var sarDen: Int = 1
 
+    var isInPipMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                post { applyFittedLayout(this.width, this.height) }
+            }
+        }
+
     var onBoundsUpdated: ((fitW: Int, fitH: Int) -> Unit)? = null
 
     init {
@@ -68,6 +76,23 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
 
     fun applyFittedLayout(containerW: Int = width, containerH: Int = height) {
         if (containerW <= 0 || containerH <= 0) return
+        if (isInPipMode) {
+            // In PiP mode keep the SurfaceView MATCH_PARENT so Android 12+ seamless PiP
+            // pinch-to-resize scales smoothly in SurfaceFlinger without relayout jitter.
+            val lp = videoSurface.layoutParams as? LayoutParams
+                ?: LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER)
+            if (lp.width != LayoutParams.MATCH_PARENT ||
+                lp.height != LayoutParams.MATCH_PARENT ||
+                lp.gravity != Gravity.CENTER
+            ) {
+                lp.width = LayoutParams.MATCH_PARENT
+                lp.height = LayoutParams.MATCH_PARENT
+                lp.gravity = Gravity.CENTER
+                videoSurface.layoutParams = lp
+            }
+            onBoundsUpdated?.invoke(containerW, containerH)
+            return
+        }
         val fitW: Int
         val fitH: Int
         if (videoWidth > 0 && videoHeight > 0) {
