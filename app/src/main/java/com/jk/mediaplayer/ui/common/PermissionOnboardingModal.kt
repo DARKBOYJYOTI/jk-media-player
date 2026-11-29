@@ -197,7 +197,7 @@ fun StoragePermissionOnboardingModal(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (!hasStoragePermission) "Allow Storage Access" else "Continue",
+                        text = if (!hasStoragePermission) "Allow" else "Continue",
                         fontSize = if (isCompact) 14.sp else 15.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -211,7 +211,7 @@ fun StoragePermissionOnboardingModal(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Not Now",
+                        text = "Cancel",
                         color = textSecondary,
                         fontSize = if (isCompact) 13.sp else 14.sp,
                         fontWeight = FontWeight.Medium
@@ -441,6 +441,8 @@ private fun PermissionRowCard(
         shape = RoundedCornerShape(14.dp),
         color = cardColor,
         border = BorderStroke(1.dp, borderColor),
+        onClick = onAllow,
+        enabled = !granted,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -507,25 +509,6 @@ private fun PermissionRowCard(
                     fontSize = if (isCompact) 11.5.sp else 12.sp,
                     lineHeight = 15.5.sp
                 )
-            }
-
-            if (!granted) {
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accentColor.copy(alpha = 0.14f),
-                    onClick = onAllow
-                ) {
-                    Text(
-                        text = "Allow",
-                        color = accentColor,
-                        fontSize = if (isCompact) 11.5.sp else 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = if (isCompact) 10.dp else 12.dp, vertical = 6.dp)
-                    )
-                }
             }
         }
     }
