@@ -11,11 +11,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FolderOpen
@@ -37,9 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -65,6 +71,9 @@ fun StoragePermissionOnboardingModal(
     onAllowNotifications: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val config = LocalConfiguration.current
+    val isCompact = config.screenWidthDp <= 360 || config.screenHeightDp <= 680
+
     val surfaceColor = if (isDark) Color(0xFF161722) else Color.White
     val cardColor = if (isDark) Color(0xFF1F2130) else Color(0xFFF4F6FA)
     val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
@@ -80,23 +89,26 @@ fun StoragePermissionOnboardingModal(
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(if (isCompact) 22.dp else 26.dp),
             color = surfaceColor,
             border = BorderStroke(1.dp, borderColor),
             shadowElevation = 16.dp,
             modifier = Modifier
+                .padding(horizontal = if (isCompact) 16.dp else 20.dp, vertical = 16.dp)
+                .widthIn(max = 400.dp)
+                .heightIn(max = (config.screenHeightDp * 0.88f).dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = if (isCompact) 16.dp else 22.dp, vertical = if (isCompact) 18.dp else 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(if (isCompact) 48.dp else 56.dp)
                         .clip(CircleShape)
                         .background(accentColor.copy(alpha = if (isDark) 0.20f else 0.12f)),
                     contentAlignment = Alignment.Center
@@ -105,31 +117,31 @@ fun StoragePermissionOnboardingModal(
                         imageVector = Icons.Default.Security,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(if (isCompact) 24.dp else 28.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 10.dp else 14.dp))
 
                 Text(
                     text = "Permissions Needed",
                     color = textPrimary,
-                    fontSize = 22.sp,
+                    fontSize = if (isCompact) 18.sp else 20.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
                     text = "$appName needs access to your device media to scan folders, play local files, edit tags, and save ringtones.",
                     color = textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
+                    fontSize = if (isCompact) 12.sp else 13.sp,
+                    lineHeight = if (isCompact) 17.sp else 19.sp,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 14.dp else 18.dp))
 
                 PermissionRowCard(
                     icon = Icons.Default.FolderOpen,
@@ -137,6 +149,7 @@ fun StoragePermissionOnboardingModal(
                     description = "Required to scan local media folders, edit metadata tags, and manage files.",
                     granted = hasStoragePermission,
                     required = true,
+                    isCompact = isCompact,
                     accentColor = accentColor,
                     cardColor = cardColor,
                     borderColor = borderColor,
@@ -146,13 +159,14 @@ fun StoragePermissionOnboardingModal(
                 )
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 10.dp))
                     PermissionRowCard(
                         icon = Icons.Default.NotificationsActive,
                         title = "Playback Controls",
                         description = "Shows play, pause, and skip controls on the lock screen and notification shade.",
                         granted = hasNotificationPermission,
                         required = false,
+                        isCompact = isCompact,
                         accentColor = accentColor,
                         cardColor = cardColor,
                         borderColor = borderColor,
@@ -162,7 +176,7 @@ fun StoragePermissionOnboardingModal(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 14.dp else 18.dp))
 
                 Button(
                     onClick = {
@@ -178,27 +192,28 @@ fun StoragePermissionOnboardingModal(
                         containerColor = accentColor,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(vertical = 14.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = if (isCompact) 11.dp else 13.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = if (!hasStoragePermission) "Allow Storage Access" else "Continue",
-                        fontSize = 15.sp,
+                        fontSize = if (isCompact) 14.sp else 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 TextButton(
                     onClick = onDismiss,
+                    contentPadding = PaddingValues(vertical = 6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Not Now",
                         color = textSecondary,
-                        fontSize = 14.sp,
+                        fontSize = if (isCompact) 13.sp else 14.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -236,6 +251,9 @@ fun WriteSettingsPermissionModal(
         }
     }
 
+    val config = LocalConfiguration.current
+    val isCompact = config.screenWidthDp <= 360 || config.screenHeightDp <= 680
+
     val surfaceColor = if (isDark) Color(0xFF161722) else Color.White
     val cardColor = if (isDark) Color(0xFF1F2130) else Color(0xFFF4F6FA)
     val borderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
@@ -251,23 +269,26 @@ fun WriteSettingsPermissionModal(
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(if (isCompact) 22.dp else 26.dp),
             color = surfaceColor,
             border = BorderStroke(1.dp, borderColor),
             shadowElevation = 16.dp,
             modifier = Modifier
+                .padding(horizontal = if (isCompact) 16.dp else 20.dp, vertical = 16.dp)
+                .widthIn(max = 400.dp)
+                .heightIn(max = (config.screenHeightDp * 0.88f).dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = if (isCompact) 16.dp else 22.dp, vertical = if (isCompact) 18.dp else 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(if (isCompact) 48.dp else 56.dp)
                         .clip(CircleShape)
                         .background(accentColor.copy(alpha = if (isDark) 0.20f else 0.12f)),
                     contentAlignment = Alignment.Center
@@ -276,34 +297,34 @@ fun WriteSettingsPermissionModal(
                         imageVector = Icons.Default.RingVolume,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(if (isCompact) 24.dp else 28.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 10.dp else 14.dp))
 
                 Text(
                     text = "Allow Ringtone Access",
                     color = textPrimary,
-                    fontSize = 21.sp,
+                    fontSize = if (isCompact) 18.sp else 20.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
                     text = "To set a trimmed track as your phone ringtone, notification sound, or alarm, Android requires Modify System Settings permission.",
                     color = textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
+                    fontSize = if (isCompact) 12.sp else 13.sp,
+                    lineHeight = if (isCompact) 17.sp else 19.sp,
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 14.dp else 16.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = cardColor,
                     border = BorderStroke(1.dp, borderColor),
                     modifier = Modifier.fillMaxWidth()
@@ -311,13 +332,13 @@ fun WriteSettingsPermissionModal(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(if (isCompact) 11.dp else 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(if (isCompact) 34.dp else 38.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(accentColor.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -325,28 +346,30 @@ fun WriteSettingsPermissionModal(
                                 imageVector = Icons.Default.Settings,
                                 contentDescription = null,
                                 tint = accentColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Modify System Settings",
                                 color = textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontSize = if (isCompact) 13.sp else 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Used strictly to apply your chosen ringtone or alarm.",
                                 color = textSecondary,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp
+                                fontSize = if (isCompact) 11.5.sp else 12.sp,
+                                lineHeight = 15.5.sp
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 14.dp else 18.dp))
 
                 Button(
                     onClick = { RingtoneHelper.requestWriteSettingsPermission(context) },
@@ -354,41 +377,44 @@ fun WriteSettingsPermissionModal(
                         containerColor = accentColor,
                         contentColor = Color.White
                     ),
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(vertical = 14.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = if (isCompact) 11.dp else 13.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Allow in Settings",
-                        fontSize = 15.sp,
+                        fontSize = if (isCompact) 14.sp else 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedButton(
                     onClick = onContinueWithoutPermission,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, borderColor),
-                    contentPadding = PaddingValues(vertical = 12.dp),
+                    contentPadding = PaddingValues(vertical = if (isCompact) 10.dp else 12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Trim & Save Only",
                         color = textPrimary,
-                        fontSize = 14.sp,
+                        fontSize = if (isCompact) 13.sp else 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
 
-                TextButton(onClick = onDismiss) {
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
                     Text(
                         text = "Cancel",
                         color = textSecondary,
-                        fontSize = 13.5.sp
+                        fontSize = if (isCompact) 13.sp else 13.5.sp
                     )
                 }
             }
@@ -403,6 +429,7 @@ private fun PermissionRowCard(
     description: String,
     granted: Boolean,
     required: Boolean,
+    isCompact: Boolean,
     accentColor: Color,
     cardColor: Color,
     borderColor: Color,
@@ -411,7 +438,7 @@ private fun PermissionRowCard(
     onAllow: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = cardColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
@@ -419,13 +446,13 @@ private fun PermissionRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(if (isCompact) 11.dp else 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(if (isCompact) 34.dp else 38.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (granted) Color(0xFF22C55E).copy(alpha = 0.16f)
                         else accentColor.copy(alpha = 0.14f)
@@ -436,21 +463,26 @@ private fun PermissionRowCard(
                     imageVector = if (granted) Icons.Default.CheckCircle else icon,
                     contentDescription = null,
                     tint = if (granted) Color(0xFF22C55E) else accentColor,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
                         text = title,
                         color = textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = if (isCompact) 13.sp else 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when {
                             granted -> "Allowed"
@@ -462,16 +494,18 @@ private fun PermissionRowCard(
                             required -> accentColor
                             else -> textSecondary
                         },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = description,
                     color = textSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp
+                    fontSize = if (isCompact) 11.5.sp else 12.sp,
+                    lineHeight = 15.5.sp
                 )
             }
 
@@ -485,9 +519,11 @@ private fun PermissionRowCard(
                     Text(
                         text = "Allow",
                         color = accentColor,
-                        fontSize = 12.sp,
+                        fontSize = if (isCompact) 11.5.sp else 12.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = if (isCompact) 10.dp else 12.dp, vertical = 6.dp)
                     )
                 }
             }
