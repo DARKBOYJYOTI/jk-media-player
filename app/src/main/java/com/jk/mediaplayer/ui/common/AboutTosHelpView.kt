@@ -350,7 +350,7 @@ private fun AboutPageContent(
                 Spacer(Modifier.height(8.dp))
 
                 Text(
-                    text = "JK Media Player is distributed under the GNU General Public License v3.0 (GPL-3.0). LibVLC is licensed under LGPL-2.1+.\n\nBuilt with Kotlin 2.0.21, Jetpack Compose Material 3, LibVLC Android NDK 3.6.5, Coil 2.7.0, and AndroidX Media.\n\nTypeface: Inter by Rasmus Andersson, licensed under the SIL Open Font License 1.1. Full licence text ships with the source in licenses/Inter-OFL.txt.\n\nCopyright © 2026 JK Media Player Project. All rights reserved.",
+                    text = "JK Media Player is distributed under the GNU General Public License v3.0 (GPL-3.0). LibVLC and JAudiotagger are licensed under LGPL-2.1+.\n\nBuilt with Kotlin 2.2.10, Jetpack Compose Material 3, LibVLC Android NDK 3.7.8, JAudiotagger 3.0.1, Coil 2.7.0, and AndroidX Media.\n\nTypeface: Inter by Rasmus Andersson, licensed under the SIL Open Font License 1.1. Full licence text ships with the source in licenses/Inter-OFL.txt.\n\nCopyright © 2026 JK Media Player Project. Licensed under GPL-3.0.",
                     fontSize = 13.sp,
                     color = textSecondary,
                     lineHeight = 20.sp

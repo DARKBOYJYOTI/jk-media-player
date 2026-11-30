@@ -138,9 +138,10 @@ If you only want permissive reuse and do not care whether forks stay open, a per
 
 ### Third-Party Acknowledgments
 - **LibVLC / VideoLAN**: Multimedia engine licensed under LGPL v2.1+ / GPL v3 ([videolan.org](https://www.videolan.org/)).
+- **JAudiotagger**: Audio metadata & tag editing library licensed under LGPL v2.1+.
 - **Inter**: Typeface by Rasmus Andersson, licensed under the SIL Open Font License 1.1. Full licence text: [`licenses/Inter-OFL.txt`](licenses/Inter-OFL.txt).
 - **LRCLIB**: Synchronized lyrics database.
-- **Coil**: Kotlin image loading library.
+- **Coil**: Kotlin image loading library (Apache 2.0).
 - **Material Design Icons**: Google Apache 2.0 icons.
 - **AndroidX / Jetpack Compose**: Apache 2.0.
 
@@ -148,7 +149,7 @@ If you only want permissive reuse and do not care whether forks stay open, a per
 
 ## Development Note
 
-Parts of this project were developed with the help of AI coding agents. Every change was reviewed, built, and tested by the maintainer before release; the maintainer remains responsible for the code and for any third-party material it uses.
+Parts of this project were developed with the help of AI tools.
 
 ---
 
