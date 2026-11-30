@@ -30,11 +30,18 @@ object RingtoneHelper {
 
 
     enum class RingtoneTarget(val label: String) {
-        PHONE_SIM_1("Phone Ringtone (SIM 1 / All)"),
+        PHONE_SIM_1("Phone Ringtone (SIM 1)"),
         PHONE_SIM_2("Phone Ringtone (SIM 2)"),
         NOTIFICATION("Notification Sound"),
         ALARM("Alarm Sound"),
-        SAVE_ONLY("Save to Ringtones Folder Only")
+        SAVE_ONLY("Saved Audio")
+    }
+
+    enum class ApplyStatus {
+        APPLIED,
+        PERMISSION_REQUIRED,
+        OEM_RESTRICTED,
+        FAILED
     }
 
     data class CropResult(
@@ -56,7 +63,17 @@ object RingtoneHelper {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
+        }
+    }
+
+    fun openSoundSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_SOUND_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
         }
     }
 
@@ -392,15 +409,8 @@ object RingtoneHelper {
                 }
             }
 
-            // If user selected MP3 on an MP3 track:
-            if (isMp3 && sourceIsMp3) {
-                val cacheMp3 = File(context.cacheDir, "jk_cut_${System.currentTimeMillis()}.mp3")
-                if (extractMp3Segment(context, sourcePath, sourceUri, startMs, endMs, cacheMp3)) {
-                    return@withContext cacheMp3
-                }
-            }
-
-            // Encode to AAC M4A
+            // Encode faded/decoded PCM to AAC M4A so Fade In / Fade Out are preserved on all formats
+            // (0-fade MP3 sources already used the bit-perfect fast path above).
             val cacheM4a = File(context.cacheDir, "jk_cut_${System.currentTimeMillis()}.m4a")
             if (encodePcmToAac(rawPcm, sampleRate, channelCount, cacheM4a)) {
                 return@withContext cacheM4a
@@ -486,51 +496,80 @@ object RingtoneHelper {
     }
 
     /**
-     * Saves the trimmed audio file into the public Ringtones directory, registers it with MediaStore,
-     * immediately indexes it with MediaScannerConnection, and automatically adds it to the custom "Ringtones" playlist!
+     * Saves the trimmed audio file into the matching public directory (Ringtones, Notifications,
+     * or Alarms), registers it atomically with MediaStore, indexes it with MediaScannerConnection,
+     * adds it to the "Ringtones" playlist, and deletes the temporary cache file.
      */
     fun saveRingtoneToLibrary(
         context: Context,
         file: File,
         baseTitle: String,
         durationMs: Long,
-        format: String = "MP3"
+        format: String = "MP3",
+        target: RingtoneTarget = RingtoneTarget.SAVE_ONLY
     ): CropResult? {
         try {
-            val safeTitle = baseTitle.replace("[^a-zA-Z0-9_ -]".toRegex(), "").trim().ifEmpty { "JK_Ringtone" }
-            val ext = if (file.name.endsWith(".m4a", ignoreCase = true) || format.equals("M4A", ignoreCase = true)) "m4a"
-                      else if (file.name.endsWith(".wav", ignoreCase = true)) "wav"
-                      else "mp3"
+            val safeTitle = baseTitle.replace("[^a-zA-Z0-9_ -]".toRegex(), "").trim().ifEmpty { "JK_Tone" }
+            val ext = when {
+                file.name.endsWith(".m4a", ignoreCase = true) || format.equals("M4A", ignoreCase = true) -> "m4a"
+                file.name.endsWith(".wav", ignoreCase = true) -> "wav"
+                else -> "mp3"
+            }
             val mime = when (ext) {
                 "m4a" -> "audio/mp4"
                 "wav" -> "audio/wav"
                 else -> "audio/mpeg"
             }
-            val fileName = "${safeTitle}_Ringtone_${System.currentTimeMillis() % 10000}.$ext"
+            val (publicBaseDir, nameSuffix, titleTag) = when (target) {
+                RingtoneTarget.NOTIFICATION -> Triple(Environment.DIRECTORY_NOTIFICATIONS, "Notification", "Notification")
+                RingtoneTarget.ALARM -> Triple(Environment.DIRECTORY_ALARMS, "Alarm", "Alarm")
+                else -> Triple(Environment.DIRECTORY_RINGTONES, "Ringtone", "Ringtone")
+            }
+            val fileName = "${safeTitle}_${nameSuffix}_${System.currentTimeMillis() % 10000}.$ext"
+            val displayTitle = "$safeTitle ($titleTag)"
 
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Audio.Media.TITLE, "$safeTitle (Ringtone)")
+                put(MediaStore.Audio.Media.TITLE, displayTitle)
                 put(MediaStore.Audio.Media.MIME_TYPE, mime)
-                put(MediaStore.Audio.Media.IS_RINGTONE, 1)
-                put(MediaStore.Audio.Media.IS_NOTIFICATION, 1)
-                put(MediaStore.Audio.Media.IS_ALARM, 1)
+                put(MediaStore.Audio.Media.IS_RINGTONE, if (target == RingtoneTarget.NOTIFICATION || target == RingtoneTarget.ALARM) 0 else 1)
+                put(MediaStore.Audio.Media.IS_NOTIFICATION, if (target == RingtoneTarget.NOTIFICATION || target == RingtoneTarget.SAVE_ONLY) 1 else 0)
+                put(MediaStore.Audio.Media.IS_ALARM, if (target == RingtoneTarget.ALARM || target == RingtoneTarget.SAVE_ONLY) 1 else 0)
                 put(MediaStore.Audio.Media.IS_MUSIC, 1)
                 put(MediaStore.Audio.Media.DURATION, durationMs)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_RINGTONES + "/JKMediaPlayer/")
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "$publicBaseDir/JKMediaPlayer/")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }
             }
 
             val insertedUri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return null
 
-            resolver.openOutputStream(insertedUri)?.use { os ->
-                file.inputStream().use { input ->
-                    input.copyTo(os)
-                }
-                os.flush()
+            val wroteSuccessfully = try {
+                resolver.openOutputStream(insertedUri)?.use { os ->
+                    file.inputStream().use { input ->
+                        input.copyTo(os)
+                    }
+                    os.flush()
+                } != null
+            } catch (_: Exception) {
+                false
+            }
+
+            if (!wroteSuccessfully) {
+                try { resolver.delete(insertedUri, null, null) } catch (_: Exception) {}
+                return null
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val publishValues = ContentValues().apply {
+                        put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(insertedUri, publishValues, null, null)
+                } catch (_: Exception) {}
             }
 
             val trackId = try {
@@ -541,7 +580,7 @@ object RingtoneHelper {
 
             // Immediately scan the file via MediaScannerConnection so Android indexes it
             try {
-                val publicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_RINGTONES)
+                val publicDir = Environment.getExternalStoragePublicDirectory(publicBaseDir)
                 val targetFile = File(publicDir, "JKMediaPlayer/$fileName")
                 MediaScannerConnection.scanFile(
                     context,
@@ -549,7 +588,7 @@ object RingtoneHelper {
                     arrayOf(mime),
                     null
                 )
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
 
             // Automatically add to the custom "Ringtones" playlist!
@@ -560,36 +599,45 @@ object RingtoneHelper {
                 file = file,
                 uri = insertedUri,
                 trackId = trackId,
-                title = "$safeTitle (Ringtone)",
+                title = displayTitle,
                 durationMs = durationMs
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             return null
+        } finally {
+            try {
+                if (file.exists() && file.parentFile == context.cacheDir) {
+                    file.delete()
+                }
+            } catch (_: Exception) {}
         }
     }
 
     /**
-     * Applies the ringtone to the selected destination (SIM 1, SIM 2, Notification, Alarm).
+     * Applies the saved audio to the selected destination (SIM 1, SIM 2, Notification, Alarm)
+     * and returns an honest [ApplyStatus] without ever overwriting SIM 1 when SIM 2 is chosen.
      */
-    fun applyRingtoneTarget(
+    fun applyRingtoneTargetWithStatus(
         context: Context,
         ringtoneUri: Uri,
         target: RingtoneTarget
-    ): Boolean {
+    ): ApplyStatus {
+        if (target == RingtoneTarget.SAVE_ONLY) {
+            return ApplyStatus.APPLIED
+        }
         if (!checkWriteSettingsPermission(context)) {
-            requestWriteSettingsPermission(context)
-            return false
+            return ApplyStatus.PERMISSION_REQUIRED
         }
 
         return try {
             when (target) {
                 RingtoneTarget.PHONE_SIM_1 -> {
                     RingtoneManager.setActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE, ringtoneUri)
+                    ApplyStatus.APPLIED
                 }
                 RingtoneTarget.PHONE_SIM_2 -> {
-                    // Set primary fallback
-                    RingtoneManager.setActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE, ringtoneUri)
-                    // Set OEM dual SIM keys (Xiaomi/HyperOS/Poco, Samsung, MediaTek, Qualcomm)
+                    // Never overwrite TYPE_RINGTONE (SIM 1). Try OEM dual-SIM Settings.System keys
+                    // and verify whether at least one key actually persisted on this Android/OEM build.
                     val uriStr = ringtoneUri.toString()
                     val cr = context.contentResolver
                     val sim2Keys = listOf(
@@ -601,25 +649,30 @@ object RingtoneHelper {
                         "sub1_ringtone",
                         "ringtone_sub1"
                     )
+                    var anyPersisted = false
                     sim2Keys.forEach { key ->
                         try {
-                            Settings.System.putString(cr, key, uriStr)
+                            if (Settings.System.putString(cr, key, uriStr)) {
+                                if (Settings.System.getString(cr, key) == uriStr) {
+                                    anyPersisted = true
+                                }
+                            }
                         } catch (_: Exception) {}
                     }
+                    if (anyPersisted) ApplyStatus.APPLIED else ApplyStatus.OEM_RESTRICTED
                 }
                 RingtoneTarget.NOTIFICATION -> {
                     RingtoneManager.setActualDefaultRingtoneUri(context, RingtoneManager.TYPE_NOTIFICATION, ringtoneUri)
+                    ApplyStatus.APPLIED
                 }
                 RingtoneTarget.ALARM -> {
                     RingtoneManager.setActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM, ringtoneUri)
+                    ApplyStatus.APPLIED
                 }
-                RingtoneTarget.SAVE_ONLY -> {
-                    // No system settings write required
-                }
+                RingtoneTarget.SAVE_ONLY -> ApplyStatus.APPLIED
             }
-            true
-        } catch (e: Exception) {
-            false
+        } catch (_: Exception) {
+            ApplyStatus.FAILED
         }
     }
 

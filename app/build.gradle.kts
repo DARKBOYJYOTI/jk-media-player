@@ -23,7 +23,7 @@ android {
     defaultConfig {
         applicationId = "com.jk.mediaplayer"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 3
         versionName = "1.1.1"
 

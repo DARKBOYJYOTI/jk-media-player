@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -36,6 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.jk.mediaplayer.R
@@ -61,6 +65,9 @@ fun RingtoneCutterDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val config = LocalConfiguration.current
+    val isCompact = config.screenWidthDp <= 360 || config.screenHeightDp <= 680
     val coroutineScope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
@@ -69,7 +76,20 @@ fun RingtoneCutterDialog(
     }
     var continueSaveOnly by remember { mutableStateOf(false) }
 
-    // Prompt for Modify System Settings before opening the ringtone cutter when not yet granted.
+    // Keep permission state live whenever returning from Android System Settings.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasWritePermission = RingtoneHelper.checkWriteSettingsPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Prompt for Modify System Settings before opening the cutter when not yet granted.
     if (!hasWritePermission && !continueSaveOnly) {
         WriteSettingsPermissionModal(
             accentColor = MusicRed,
@@ -126,8 +146,8 @@ fun RingtoneCutterDialog(
 
     // Target Selection Modal & Permission Dialog State
     var showTargetSheet by remember { mutableStateOf(false) }
-    var showPermissionDialog by remember { mutableStateOf(false) }
-    var pendingTarget by remember { mutableStateOf<RingtoneHelper.RingtoneTarget?>(null) }
+    var showWritePermissionPrompt by remember { mutableStateOf(false) }
+    var sim2FallbackTitle by remember { mutableStateOf<String?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
     var processStatus by remember { mutableStateOf("") }
 
@@ -205,7 +225,7 @@ fun RingtoneCutterDialog(
                 endMs = endMs,
                 fadeInSeconds = fadeInSec,
                 fadeOutSeconds = fadeOutSec,
-                targetFormat = "MP3" // Strictly universal MP3 format
+                targetFormat = "MP3"
             )
 
             if (croppedFile == null) {
@@ -215,50 +235,77 @@ fun RingtoneCutterDialog(
             }
 
             val cutDurationMs = (endMs - startMs).coerceAtLeast(1000L)
-            processStatus = "Saving to Ringtones directory..."
+            val destFolderLabel = when (target) {
+                RingtoneHelper.RingtoneTarget.NOTIFICATION -> "Notifications"
+                RingtoneHelper.RingtoneTarget.ALARM -> "Alarms"
+                else -> "Ringtones"
+            }
+            processStatus = "Saving to $destFolderLabel..."
             val cropResult = RingtoneHelper.saveRingtoneToLibrary(
                 context = context,
                 file = croppedFile,
                 baseTitle = track.title,
                 durationMs = cutDurationMs,
-                format = "MP3"
+                format = "MP3",
+                target = target
             )
             onRescanLibrary()
 
-            if (cropResult?.uri != null) {
-                if (target != RingtoneHelper.RingtoneTarget.SAVE_ONLY) {
-                    processStatus = "Setting as ${target.label}..."
-                    val applied = RingtoneHelper.applyRingtoneTarget(
-                        context = context,
-                        ringtoneUri = cropResult.uri,
-                        target = target
-                    )
-                    if (applied) {
-                        AppToast.show("${target.label} set successfully!", 3000L)
-                    } else {
-                        AppToast.show("Saved to 'Ringtones' playlist! Grant permission to set as ringtone.", 3500L)
-                    }
-                } else {
-                    AppToast.show("Saved to Ringtones folder & 'Ringtones' playlist!", 3000L)
-                }
-            } else {
-                AppToast.show("Ringtone saved to device storage!")
+            if (cropResult?.uri == null) {
+                isProcessing = false
+                AppToast.show("Failed to save audio clip. Please try again.")
+                return@launch
             }
 
+            if (target == RingtoneHelper.RingtoneTarget.SAVE_ONLY) {
+                AppToast.show("Saved to Ringtones folder & playlist!", 3000L)
+                isProcessing = false
+                showTargetSheet = false
+                try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
+                onDismiss()
+                return@launch
+            }
+
+            processStatus = "Setting as ${target.label}..."
+            val status = RingtoneHelper.applyRingtoneTargetWithStatus(
+                context = context,
+                ringtoneUri = cropResult.uri,
+                target = target
+            )
             isProcessing = false
             showTargetSheet = false
-            try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
-            onDismiss()
+
+            when (status) {
+                RingtoneHelper.ApplyStatus.APPLIED -> {
+                    AppToast.show("${target.label} set successfully!", 3000L)
+                    try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
+                    onDismiss()
+                }
+                RingtoneHelper.ApplyStatus.OEM_RESTRICTED -> {
+                    // Saved cleanly without touching SIM 1; guide user to Sound Settings for SIM 2.
+                    sim2FallbackTitle = cropResult.title
+                }
+                RingtoneHelper.ApplyStatus.PERMISSION_REQUIRED -> {
+                    AppToast.show("Saved to $destFolderLabel! Allow Modify System Settings to set as tone.", 3500L)
+                    hasWritePermission = false
+                    showWritePermissionPrompt = true
+                }
+                RingtoneHelper.ApplyStatus.FAILED -> {
+                    AppToast.show("Saved to $destFolderLabel, but could not apply automatically.", 3500L)
+                    try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
+                    onDismiss()
+                }
+            }
         }
     }
 
     // Handler when user selects a target destination
     fun onTargetSelected(target: RingtoneHelper.RingtoneTarget) {
         if (target != RingtoneHelper.RingtoneTarget.SAVE_ONLY) {
-            // Check Modify System Settings permission before applying
             if (!RingtoneHelper.checkWriteSettingsPermission(context)) {
-                pendingTarget = target
-                showPermissionDialog = true
+                hasWritePermission = false
+                showTargetSheet = false
+                showWritePermissionPrompt = true
                 return
             }
         }
@@ -275,18 +322,20 @@ fun RingtoneCutterDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(if (isCompact) 22.dp else 26.dp),
             color = dialogBg,
             border = BorderStroke(1.dp, cardBorder),
             shadowElevation = 20.dp,
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .padding(vertical = 16.dp)
+                .padding(horizontal = if (isCompact) 12.dp else 18.dp, vertical = 16.dp)
+                .widthIn(max = 420.dp)
+                .heightIn(max = (config.screenHeightDp * 0.90f).dp)
+                .fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
+                    .padding(if (isCompact) 16.dp else 20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 // Top Header Row
@@ -295,43 +344,52 @@ fun RingtoneCutterDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Surface(
                             shape = CircleShape,
                             color = MusicRed.copy(alpha = 0.15f),
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(if (isCompact) 34.dp else 38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCut,
                                     contentDescription = null,
                                     tint = MusicRed,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Ringtone Cutter",
-                                fontSize = 17.sp,
+                                text = "Audio Cutter",
+                                fontSize = if (isCompact) 16.sp else 17.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = textPrimary
+                                color = textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Cut & Set as System Ringtone (MP3)",
-                                fontSize = 11.sp,
-                                color = textSecondary
+                                text = if (hasWritePermission) "Trim, save, or set as tone" else "Save-only mode",
+                                fontSize = 11.5.sp,
+                                color = textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     IconButton(
                         onClick = {
-                            try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
-                            onDismiss()
+                            if (!isProcessing) {
+                                try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
+                                onDismiss()
+                            }
                         },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -616,59 +674,193 @@ fun RingtoneCutterDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // PRIMARY ACTION BUTTONS: [Preview Button] & [Set as Ringtone Button]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Preview Play/Pause
+                if (isProcessing && !showTargetSheet) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = cardBg,
                         border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { togglePreview() }
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isPreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPreviewPlaying) "Pause" else "Play",
-                                tint = MusicRed,
-                                modifier = Modifier.size(26.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = MusicRed,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = processStatus.ifEmpty { "Saving audio..." },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-
-                    // Main Set as Ringtone Action Button
-                    Button(
-                        onClick = {
-                            try { previewPlayer?.pause(); isPreviewPlaying = false } catch (_: Exception) {}
-                            showTargetSheet = true
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MusicRed),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
+                } else {
+                    // PRIMARY ACTION BAR: [Preview] + [Save] + [Set As]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.NotificationsActive,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Set as Ringtone",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                        // Preview Play/Pause
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .size(if (isCompact) 46.dp else 50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !isProcessing) { togglePreview() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPreviewPlaying) "Pause" else "Play",
+                                    tint = MusicRed,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+
+                        if (!hasWritePermission) {
+                            // Save-Only mode: Save is the primary button; Set As unlocks via Settings.
+                            Button(
+                                onClick = {
+                                    try { previewPlayer?.pause(); isPreviewPlaying = false } catch (_: Exception) {}
+                                    executeTrimAndApply(RingtoneHelper.RingtoneTarget.SAVE_ONLY)
+                                },
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MusicRed),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .height(if (isCompact) 46.dp else 50.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Save,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Save Clip",
+                                    fontSize = if (isCompact) 13.5.sp else 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    try { previewPlayer?.pause(); isPreviewPlaying = false } catch (_: Exception) {}
+                                    if (RingtoneHelper.checkWriteSettingsPermission(context)) {
+                                        hasWritePermission = true
+                                        showTargetSheet = true
+                                    } else {
+                                        showWritePermissionPrompt = true
+                                    }
+                                },
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, cardBorder),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .height(if (isCompact) 46.dp else 50.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Set As",
+                                    fontSize = if (isCompact) 13.sp else 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        } else {
+                            // Full mode: dedicated Save button + primary Set As button (Ringtone / SIM 2 / Notification / Alarm).
+                            OutlinedButton(
+                                onClick = {
+                                    try { previewPlayer?.pause(); isPreviewPlaying = false } catch (_: Exception) {}
+                                    executeTrimAndApply(RingtoneHelper.RingtoneTarget.SAVE_ONLY)
+                                },
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, cardBorder),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .height(if (isCompact) 46.dp else 50.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Save,
+                                    contentDescription = null,
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Save",
+                                    fontSize = if (isCompact) 13.sp else 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    try { previewPlayer?.pause(); isPreviewPlaying = false } catch (_: Exception) {}
+                                    showTargetSheet = true
+                                },
+                                enabled = !isProcessing,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MusicRed),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .height(if (isCompact) 46.dp else 50.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Set As",
+                                    fontSize = if (isCompact) 13.5.sp else 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -686,25 +878,35 @@ fun RingtoneCutterDialog(
                 color = dialogBg,
                 border = BorderStroke(1.dp, cardBorder),
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .padding(vertical = 20.dp)
+                    .padding(horizontal = if (isCompact) 14.dp else 20.dp, vertical = 16.dp)
+                    .widthIn(max = 400.dp)
+                    .heightIn(max = (config.screenHeightDp * 0.86f).dp)
+                    .fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(if (isCompact) 16.dp else 20.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Choose Ringtone Target",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textPrimary
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Set Audio As",
+                                fontSize = if (isCompact) 16.sp else 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "Choose where to apply this trimmed clip",
+                                fontSize = 11.5.sp,
+                                color = textSecondary
+                            )
+                        }
                         if (!isProcessing) {
                             IconButton(onClick = { showTargetSheet = false }, modifier = Modifier.size(30.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Close", tint = textSecondary, modifier = Modifier.size(18.dp))
@@ -733,52 +935,81 @@ fun RingtoneCutterDialog(
                         }
                     } else {
                         val targets = listOf(
-                            Triple(RingtoneHelper.RingtoneTarget.PHONE_SIM_1, "Phone Ringtone (SIM 1 / All)", Icons.Default.SimCard),
-                            Triple(RingtoneHelper.RingtoneTarget.PHONE_SIM_2, "Phone Ringtone (SIM 2)", Icons.Default.SimCardAlert),
-                            Triple(RingtoneHelper.RingtoneTarget.NOTIFICATION, "Notification Sound", Icons.Default.Notifications),
-                            Triple(RingtoneHelper.RingtoneTarget.ALARM, "Alarm Sound", Icons.Default.Alarm),
-                            Triple(RingtoneHelper.RingtoneTarget.SAVE_ONLY, "Save to Ringtones Folder Only", Icons.Default.Folder)
+                            TargetOption(
+                                target = RingtoneHelper.RingtoneTarget.PHONE_SIM_1,
+                                title = "Phone Ringtone",
+                                subtitle = "Default / SIM 1 incoming call tone",
+                                icon = Icons.Default.PhoneInTalk
+                            ),
+                            TargetOption(
+                                target = RingtoneHelper.RingtoneTarget.PHONE_SIM_2,
+                                title = "SIM 2 Ringtone",
+                                subtitle = "Second SIM slot (keeps SIM 1 unchanged)",
+                                icon = Icons.Default.SimCard
+                            ),
+                            TargetOption(
+                                target = RingtoneHelper.RingtoneTarget.NOTIFICATION,
+                                title = "Notification Sound",
+                                subtitle = "Saved to Notifications & set as default",
+                                icon = Icons.Default.Notifications
+                            ),
+                            TargetOption(
+                                target = RingtoneHelper.RingtoneTarget.ALARM,
+                                title = "Alarm Sound",
+                                subtitle = "Saved to Alarms & set as default",
+                                icon = Icons.Default.Alarm
+                            )
                         )
 
-                        targets.forEach { (target, label, icon) ->
+                        targets.forEach { option ->
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = cardBg,
                                 border = BorderStroke(1.dp, cardBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onTargetSelected(target) }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onTargetSelected(option.target) }
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        shape = CircleShape,
-                                        color = MusicRed.copy(alpha = 0.15f),
-                                        modifier = Modifier.size(34.dp)
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MusicRed.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = icon,
+                                                imageVector = option.icon,
                                                 contentDescription = null,
                                                 tint = MusicRed,
-                                                modifier = Modifier.size(17.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = label,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = option.title,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = option.subtitle,
+                                            fontSize = 11.5.sp,
+                                            color = textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Icon(
                                         imageVector = Icons.Default.ChevronRight,
                                         contentDescription = null,
@@ -794,63 +1025,94 @@ fun RingtoneCutterDialog(
         }
     }
 
-    // SYSTEM SETTINGS PERMISSION PROMPT DIALOG
-    if (showPermissionDialog) {
+    // Reuse the standard WriteSettingsPermissionModal when unlocking Set As from Save-Only mode
+    if (showWritePermissionPrompt) {
+        WriteSettingsPermissionModal(
+            accentColor = MusicRed,
+            isDark = isDark,
+            onPermissionGranted = {
+                hasWritePermission = true
+                showWritePermissionPrompt = false
+                showTargetSheet = true
+            },
+            onContinueWithoutPermission = {
+                showWritePermissionPrompt = false
+            },
+            onDismiss = {
+                showWritePermissionPrompt = false
+            }
+        )
+    }
+
+    // Honest OEM fallback dialog when Android/OEM blocks direct SIM 2 Settings.System writes
+    sim2FallbackTitle?.let { savedTitle ->
         AlertDialog(
-            onDismissRequest = { showPermissionDialog = false },
+            onDismissRequest = {
+                sim2FallbackTitle = null
+                try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
+                onDismiss()
+            },
             shape = RoundedCornerShape(22.dp),
             containerColor = dialogBg,
             icon = {
                 Icon(
-                    imageVector = Icons.Default.Security,
+                    imageVector = Icons.Default.SimCard,
                     contentDescription = null,
                     tint = MusicRed,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             },
             title = {
                 Text(
-                    text = "Permission Required",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "Saved for SIM 2",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
                     color = textPrimary
                 )
             },
             text = {
                 Text(
-                    text = "To set this audio as your system ringtone, Android requires 'Modify system settings' permission. Please allow it in the next screen.",
-                    fontSize = 15.sp,
+                    text = "\"$savedTitle\" is saved in your Ringtones folder (SIM 1 was not changed). Your Android version restricts apps from setting SIM 2 directly — pick it in Sound Settings.",
+                    fontSize = 13.5.sp,
                     color = textSecondary,
-                    lineHeight = 24.sp
+                    lineHeight = 20.sp
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showPermissionDialog = false
-                        RingtoneHelper.requestWriteSettingsPermission(context)
+                        sim2FallbackTitle = null
+                        RingtoneHelper.openSoundSettings(context)
+                        try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
+                        onDismiss()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MusicRed),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Allow in Settings", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Open Sound Settings", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
                     onClick = {
-                        showPermissionDialog = false
-                        // If user cancels permission, fallback to saving to Ringtones folder directly
-                        pendingTarget?.let { executeTrimAndApply(RingtoneHelper.RingtoneTarget.SAVE_ONLY) }
-                    },
-                    shape = RoundedCornerShape(12.dp)
+                        sim2FallbackTitle = null
+                        try { previewPlayer?.stop(); previewPlayer?.release() } catch (_: Exception) {}
+                        onDismiss()
+                    }
                 ) {
-                    Text("Save Only", color = textPrimary)
+                    Text("Done", color = textSecondary)
                 }
             }
         )
     }
 }
+
+private data class TargetOption(
+    val target: RingtoneHelper.RingtoneTarget,
+    val title: String,
+    val subtitle: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector
+)
 
 private fun formatPreciseTime(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
