@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/darkboyjyoti/jk-media-player/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.0-FA2D48?style=flat-square&logo=android" alt="Download APK" /></a>
+  <a href="https://github.com/darkboyjyoti/jk-media-player/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.1-FA2D48?style=flat-square&logo=android" alt="Download APK" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-536DFE?style=flat-square" alt="License: GPLv3" /></a>
   <a href="https://kotlinlang.org"><img src="https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=flat-square&logo=kotlin" alt="Kotlin" /></a>
   <a href="https://developer.android.com/jetpack/compose"><img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose" alt="Jetpack Compose" /></a>
