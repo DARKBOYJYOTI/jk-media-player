@@ -154,8 +154,7 @@ fun StoragePermissionOnboardingModal(
                     cardColor = cardColor,
                     borderColor = borderColor,
                     textPrimary = textPrimary,
-                    textSecondary = textSecondary,
-                    onAllow = onAllowStorage
+                    textSecondary = textSecondary
                 )
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -171,8 +170,7 @@ fun StoragePermissionOnboardingModal(
                         cardColor = cardColor,
                         borderColor = borderColor,
                         textPrimary = textPrimary,
-                        textSecondary = textSecondary,
-                        onAllow = onAllowNotifications
+                        textSecondary = textSecondary
                     )
                 }
 
@@ -434,15 +432,12 @@ private fun PermissionRowCard(
     cardColor: Color,
     borderColor: Color,
     textPrimary: Color,
-    textSecondary: Color,
-    onAllow: () -> Unit
+    textSecondary: Color
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = cardColor,
         border = BorderStroke(1.dp, borderColor),
-        onClick = onAllow,
-        enabled = !granted,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

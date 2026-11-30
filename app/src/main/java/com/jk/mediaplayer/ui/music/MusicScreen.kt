@@ -1339,14 +1339,16 @@ fun HomeSectionView(
 
     val configuration = LocalConfiguration.current
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val albumGridHeight = remember(configuration.screenWidthDp, density) {
+    val singleAlbumRowHeight = remember(configuration.screenWidthDp, density) {
         val cardWidth = ((configuration.screenWidthDp.dp - 52.dp) / 2).coerceAtLeast(0.dp)
         // Match SpeedDialAlbumCard's exact caption metrics: 8 dp gap under artwork,
         // 22 sp title lineHeight, 3 dp gap, and 20 sp artist lineHeight, plus a small
-        // buffer for custom system fonts and rounding so the second row never clips.
+        // buffer for custom system fonts and rounding so rows never clip.
         val captionHeight = with(density) { (22 + 20).sp.toDp() } + 8.dp + 3.dp
-        (cardWidth + captionHeight) * 2 + 14.dp + 4.dp
+        cardWidth + captionHeight
     }
+    val albumSingleRowGridHeight = singleAlbumRowHeight + 4.dp
+    val albumTwoRowGridHeight = singleAlbumRowHeight * 2 + 14.dp + 4.dp
 
     val likedTracks = shelves.likedTracks
     val recentlyPlayedTracks = shelves.recentlyPlayedTracks
@@ -1638,13 +1640,19 @@ fun HomeSectionView(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
+                        val recentAlbumsPagerHeight = if (recentlyAddedAlbums.size <= 2) {
+                            albumSingleRowGridHeight
+                        } else {
+                            albumTwoRowGridHeight
+                        }
+
                         HorizontalPager(
                             state = recentlyAddedAlbumsPagerState,
                             beyondViewportPageCount = 0,
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(albumGridHeight),
+                                .height(recentAlbumsPagerHeight),
                             key = { "recent_album_page_$it" }
                         ) { pageIdx ->
                             AlbumGridPage(
@@ -1731,13 +1739,19 @@ fun HomeSectionView(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
+                        val topAlbumsPagerHeight = if (topAlbums.size <= 2) {
+                            albumSingleRowGridHeight
+                        } else {
+                            albumTwoRowGridHeight
+                        }
+
                         HorizontalPager(
                             state = topAlbumsPagerState,
                             beyondViewportPageCount = 0,
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(albumGridHeight),
+                                .height(topAlbumsPagerHeight),
                             key = { "top_album_page_$it" }
                         ) { pageIdx ->
                             AlbumGridPage(
@@ -2603,29 +2617,31 @@ fun AlbumGridPage(
                 Spacer(modifier = Modifier.weight(1f))
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            val third = albums.getOrNull(2)
-            if (third != null) {
-                SpeedDialAlbumCard(
-                    album = third,
-                    onClick = { onAlbumClick(third) },
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-            val fourth = albums.getOrNull(3)
-            if (fourth != null) {
-                SpeedDialAlbumCard(
-                    album = fourth,
-                    onClick = { onAlbumClick(fourth) },
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
+        if (albums.size > 2) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val third = albums.getOrNull(2)
+                if (third != null) {
+                    SpeedDialAlbumCard(
+                        album = third,
+                        onClick = { onAlbumClick(third) },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+                val fourth = albums.getOrNull(3)
+                if (fourth != null) {
+                    SpeedDialAlbumCard(
+                        album = fourth,
+                        onClick = { onAlbumClick(fourth) },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }
