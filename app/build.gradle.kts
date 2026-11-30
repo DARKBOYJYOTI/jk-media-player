@@ -92,7 +92,16 @@ android {
         // helpers can be tested without an emulator.
         unitTests.isReturnDefaultValues = true
     }
+    androidResources {
+        // Keep only English UI resources so unused AndroidX/Material translations are stripped.
+        localeFilters += listOf("en")
+    }
     packaging {
+        jniLibs {
+            // Compress native libraries (libvlc.so, libc++_shared.so) inside the APK so direct
+            // GitHub Release downloads stay ~26 MB instead of ~56 MB.
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
