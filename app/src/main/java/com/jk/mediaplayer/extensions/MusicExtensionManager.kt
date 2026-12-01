@@ -10,6 +10,7 @@ import com.jk.mediaplayer.data.PreferencesManager
 import com.jk.mediaplayer.model.AudioItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 
 /**
@@ -164,47 +165,56 @@ object MusicExtensionManager {
         if (enabled.isEmpty()) return@withContext emptyList()
 
         enabled.map { ext ->
-            try {
-                val uri = Uri.parse("content://${ext.authority}")
-                val res = context.contentResolver.call(uri, METHOD_SEARCH, trimmed, null)
-                val err = res?.getString("error")?.takeIf { it.isNotBlank() }
-                val jsonStr = res?.getString("tracks_json").orEmpty()
-                val items = parseTracksJson(jsonStr, ext)
-                SearchOutcome(
-                    extensionName = ext.name,
-                    tracks = items,
-                    error = if (items.isEmpty()) err else null
-                )
-            } catch (e: Exception) {
-                SearchOutcome(
-                    extensionName = ext.name,
-                    tracks = emptyList(),
-                    error = e.message ?: "Extension search failed"
-                )
+            val outcome = withTimeoutOrNull(14_000L) {
+                try {
+                    val uri = Uri.parse("content://${ext.authority}")
+                    val res = context.contentResolver.call(uri, METHOD_SEARCH, trimmed, null)
+                    val err = res?.getString("error")?.takeIf { it.isNotBlank() }
+                    val jsonStr = res?.getString("tracks_json").orEmpty()
+                    val items = parseTracksJson(jsonStr, ext)
+                    SearchOutcome(
+                        extensionName = ext.name,
+                        tracks = items,
+                        error = if (items.isEmpty()) err else null
+                    )
+                } catch (e: Exception) {
+                    SearchOutcome(
+                        extensionName = ext.name,
+                        tracks = emptyList(),
+                        error = e.message ?: "Extension search failed"
+                    )
+                }
             }
+            outcome ?: SearchOutcome(
+                extensionName = ext.name,
+                tracks = emptyList(),
+                error = "Search timed out. Please try again."
+            )
         }
     }
 
     suspend fun resolveStream(context: Context, extensionPath: String): ResolvedStream? = withContext(Dispatchers.IO) {
         val (authority, remoteId) = parseExtensionPath(extensionPath) ?: return@withContext null
-        try {
-            val uri = Uri.parse("content://$authority")
-            val res = context.contentResolver.call(uri, METHOD_RESOLVE, remoteId, null) ?: return@withContext null
-            val streamUrl = res.getString("stream_url")?.trim().orEmpty()
-            if (!isSafeStreamUrl(streamUrl)) return@withContext null
-            val fallbackUrl = res.getString("fallback_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
-            val userAgent = res.getString("user_agent")?.trim()?.takeIf { it.isNotBlank() }
-            val durationMs = res.getLong("duration_ms", 0L).coerceAtLeast(0L)
-            val artworkUrl = res.getString("artwork_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
-            ResolvedStream(
-                streamUrl = streamUrl,
-                fallbackUrl = fallbackUrl,
-                userAgent = userAgent,
-                durationMs = durationMs,
-                artworkUrl = artworkUrl
-            )
-        } catch (_: Exception) {
-            null
+        withTimeoutOrNull(14_000L) {
+            try {
+                val uri = Uri.parse("content://$authority")
+                val res = context.contentResolver.call(uri, METHOD_RESOLVE, remoteId, null) ?: return@withTimeoutOrNull null
+                val streamUrl = res.getString("stream_url")?.trim().orEmpty()
+                if (!isSafeStreamUrl(streamUrl)) return@withTimeoutOrNull null
+                val fallbackUrl = res.getString("fallback_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
+                val userAgent = res.getString("user_agent")?.trim()?.takeIf { it.isNotBlank() }
+                val durationMs = res.getLong("duration_ms", 0L).coerceAtLeast(0L)
+                val artworkUrl = res.getString("artwork_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
+                ResolvedStream(
+                    streamUrl = streamUrl,
+                    fallbackUrl = fallbackUrl,
+                    userAgent = userAgent,
+                    durationMs = durationMs,
+                    artworkUrl = artworkUrl
+                )
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 

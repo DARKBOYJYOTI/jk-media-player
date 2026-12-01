@@ -214,13 +214,14 @@ fun SearchScreen(
 
     LaunchedEffect(settledQuery, enabledExtensions) {
         val trimmed = settledQuery.trim()
-        if (enabledExtensions.isEmpty() || trimmed.length < 2) {
+        if (enabledExtensions.isEmpty() || trimmed.length < 3) {
             isSearchingExtensions = false
             extensionSearchOutcomes = emptyList()
             return@LaunchedEffect
         }
+        // Wait 750 ms after typing pauses so rapid keystrokes don't pile up parallel online requests.
+        kotlinx.coroutines.delay(750)
         isSearchingExtensions = true
-        kotlinx.coroutines.delay(320)
         extensionSearchOutcomes = com.jk.mediaplayer.extensions.MusicExtensionManager.searchEnabledExtensions(
             context = context,
             query = trimmed
@@ -908,9 +909,10 @@ fun SearchTrackRow(
             .padding(horizontal = 20.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val trackRequest = remember(track.id, track.albumArtUri) {
+        val trackRequest = remember(track.id, track.albumArtUri, track.onlineArtUrl) {
             ImageRequest.Builder(context)
                 .data(track)
+                .size(144, 144)
                 .crossfade(true)
                 .error(R.drawable.ic_default_album_art)
                 .placeholder(R.drawable.ic_default_album_art)
