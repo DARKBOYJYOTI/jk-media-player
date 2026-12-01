@@ -719,14 +719,16 @@ fun NowPlayingSheet(
                         shape = RoundedCornerShape(20.dp),
                         containerColor = if (isDark) Color(0xFF1E1E24) else Color(0xFFF2F4F7)
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Set as Ringtone", color = playerTextColorPrimary) },
-                            leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = playerTextColorPrimary) },
-                            onClick = {
-                                showPlayerDropdown = false
-                                showRingtoneCutter = true
-                            }
-                        )
+                        if (!track.isRemoteTrack) {
+                            DropdownMenuItem(
+                                text = { Text("Set as Ringtone", color = playerTextColorPrimary) },
+                                leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = playerTextColorPrimary) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    showRingtoneCutter = true
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Equalizer", color = playerTextColorPrimary) },
                             leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null, tint = playerTextColorPrimary) },
@@ -739,40 +741,42 @@ fun NowPlayingSheet(
                                 }
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("Share", color = playerTextColorPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = playerTextColorPrimary) },
-                            onClick = {
-                                showPlayerDropdown = false
-                                shareTrack(context, track)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Go to album", color = playerTextColorPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Album, contentDescription = null, tint = playerTextColorPrimary) },
-                            onClick = {
-                                showPlayerDropdown = false
-                                onGoToAlbum(track.album)
-                                dismissSmoothly()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Go to artist", color = playerTextColorPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = playerTextColorPrimary) },
-                            onClick = {
-                                showPlayerDropdown = false
-                                onGoToArtist(track.artist)
-                                dismissSmoothly()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Edit Tags", color = playerTextColorPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = playerTextColorPrimary) },
-                            onClick = {
-                                showPlayerDropdown = false
-                                tagEditorTrack = track
-                            }
-                        )
+                        if (!track.isRemoteTrack) {
+                            DropdownMenuItem(
+                                text = { Text("Share", color = playerTextColorPrimary) },
+                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = playerTextColorPrimary) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    shareTrack(context, track)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Go to album", color = playerTextColorPrimary) },
+                                leadingIcon = { Icon(Icons.Default.Album, contentDescription = null, tint = playerTextColorPrimary) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    onGoToAlbum(track.album)
+                                    dismissSmoothly()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Go to artist", color = playerTextColorPrimary) },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = playerTextColorPrimary) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    onGoToArtist(track.artist)
+                                    dismissSmoothly()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Edit Tags", color = playerTextColorPrimary) },
+                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = playerTextColorPrimary) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    tagEditorTrack = track
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Details", color = playerTextColorPrimary) },
                             leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = playerTextColorPrimary) },
@@ -781,22 +785,24 @@ fun NowPlayingSheet(
                                 detailsTrack = track
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("Blacklist song", color = Color(0xFFFF5252)) },
-                            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = Color(0xFFFF5252)) },
-                            onClick = {
-                                showPlayerDropdown = false
-                                blacklistConfirmTrack = track
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete track", color = Color(0xFFFF5252)) },
-                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF5252)) },
-                            onClick = {
-                                showPlayerDropdown = false
-                                onDeleteTrack(track)
-                            }
-                        )
+                        if (!track.isRemoteTrack) {
+                            DropdownMenuItem(
+                                text = { Text("Blacklist song", color = Color(0xFFFF5252)) },
+                                leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = Color(0xFFFF5252)) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    blacklistConfirmTrack = track
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete track", color = Color(0xFFFF5252)) },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF5252)) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    onDeleteTrack(track)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1231,7 +1237,7 @@ fun NowPlayingSheet(
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable(enabled = !isTargetArtistUnknown) {
+                                .clickable(enabled = !isTargetArtistUnknown && !track.isRemoteTrack) {
                                     onGoToArtist(singleArtist)
                                 }
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -1261,7 +1267,7 @@ fun NowPlayingSheet(
                                     maxLines = 1,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .clickable(enabled = !isTargetArtistUnknown) {
+                                        .clickable(enabled = !isTargetArtistUnknown && !track.isRemoteTrack) {
                                             onGoToArtist(creditName)
                                         }
                                         .padding(horizontal = 2.dp, vertical = 2.dp)
@@ -1289,38 +1295,39 @@ fun NowPlayingSheet(
                 val pillBg = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0x10000000)
                 val pillBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0x18000000)
 
-                // Standalone Like Pill Button (Dislike & Separator completely removed)
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isLiked) MusicRed.copy(alpha = 0.22f) else pillBg,
-                    border = BorderStroke(1.dp, if (isLiked) MusicRed.copy(alpha = 0.45f) else pillBorder),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable {
-                            onToggleLike()
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // Standalone Like Pill Button (hidden for remote/extension tracks)
+                if (!track.isRemoteTrack) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isLiked) MusicRed.copy(alpha = 0.22f) else pillBg,
+                        border = BorderStroke(1.dp, if (isLiked) MusicRed.copy(alpha = 0.45f) else pillBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                onToggleLike()
+                            }
                     ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt,
-                            contentDescription = "Like",
-                            tint = if (isLiked) MusicRed else playerTextColorPrimary.copy(alpha = 0.85f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isLiked) "Liked" else "Like",
-                            color = if (isLiked) MusicRed else playerTextColorPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt,
+                                contentDescription = "Like",
+                                tint = if (isLiked) MusicRed else playerTextColorPrimary.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isLiked) "Liked" else "Like",
+                                color = if (isLiked) MusicRed else playerTextColorPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.width(10.dp))
                 }
-
-                Spacer(modifier = Modifier.width(10.dp))
 
                 // Lyrics Pill Toggle
                 Surface(

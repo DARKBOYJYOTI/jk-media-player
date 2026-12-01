@@ -174,17 +174,37 @@ class AudioPlayerService : Service() {
 
         scope.launch {
             playerController?.isBuffering?.collect { isBuffering ->
-                val curPath = _currentTrack.value?.path
-                val isOnlineOrExt = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(curPath) ||
-                    curPath?.startsWith("http://") == true ||
-                    curPath?.startsWith("https://") == true
-                if (!isOnlineOrExt) return@collect
+                val curTrack = _currentTrack.value
+                if (curTrack?.isRemoteTrack != true) return@collect
                 val playing = playerController?.isPlaying?.value == true
-                val loading = isBuffering && !playing
-                if (loading || extensionResolveJob?.isActive != true) {
-                    _isTrackLoading.value = loading
+                if (isBuffering) {
+                    _isTrackLoading.value = true
+                } else if (extensionResolveJob?.isActive != true) {
+                    _isTrackLoading.value = false
                 }
                 updatePlaybackState(playing, buffering = _isTrackLoading.value)
+            }
+        }
+
+        scope.launch {
+            var lastRemoteTime = -1L
+            playerController?.currentTime?.collect { t ->
+                val curTrack = _currentTrack.value
+                if (curTrack?.isRemoteTrack != true) {
+                    lastRemoteTime = -1L
+                    return@collect
+                }
+                // Once time actually advances after a seek/start while playing, clear the loading spinner.
+                if (_isTrackLoading.value &&
+                    extensionResolveJob?.isActive != true &&
+                    playerController?.isPlaying?.value == true &&
+                    playerController?.isBuffering?.value != true &&
+                    t > 0L && lastRemoteTime >= 0L && t != lastRemoteTime
+                ) {
+                    _isTrackLoading.value = false
+                    updatePlaybackState(true, t, buffering = false)
+                }
+                lastRemoteTime = t
             }
         }
 
@@ -789,13 +809,21 @@ class AudioPlayerService : Service() {
     }
 
     fun seekTo(timeMs: Long) {
+        val isRemote = _currentTrack.value?.isRemoteTrack == true
+        if (isRemote && playerController?.isPlaying?.value == true) {
+            _isTrackLoading.value = true
+        }
         playerController?.seekTo(timeMs)
-        updatePlaybackState(playerController?.isPlaying?.value == true, timeMs)
+        updatePlaybackState(playerController?.isPlaying?.value == true, timeMs, buffering = _isTrackLoading.value)
     }
 
     fun seekBy(deltaMs: Long) {
+        val isRemote = _currentTrack.value?.isRemoteTrack == true
+        if (isRemote && playerController?.isPlaying?.value == true) {
+            _isTrackLoading.value = true
+        }
         playerController?.seekBy(deltaMs)
-        updatePlaybackState(playerController?.isPlaying?.value == true)
+        updatePlaybackState(playerController?.isPlaying?.value == true, buffering = _isTrackLoading.value)
     }
 
     fun setVolume(volume: Int) {
@@ -810,6 +838,7 @@ class AudioPlayerService : Service() {
 
     fun toggleLike() {
         val track = _currentTrack.value ?: return
+        if (track.isRemoteTrack) return
         toggleFavorite(track.id)
     }
 
@@ -1014,7 +1043,9 @@ class AudioPlayerService : Service() {
                         PlaybackStateCompat.ACTION_SEEK_TO
             )
             .setState(state, position, if (isPlaying) 1.0f else 0.0f, android.os.SystemClock.elapsedRealtime())
-        builder.addCustomAction(likeCustomAction)
+        if (track?.isRemoteTrack != true) {
+            builder.addCustomAction(likeCustomAction)
+        }
 
         mediaSession?.isActive = true
         mediaSession?.setPlaybackState(builder.build())

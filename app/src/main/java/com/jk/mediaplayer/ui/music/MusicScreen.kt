@@ -1855,56 +1855,58 @@ fun SongOptionsMenu(
                 AppToast.show("Added '${track.title}' to queue")
             }
         )
-        DropdownMenuItem(
-            text = { Text("Add to playlist", color = textColor, fontSize = 17.sp) },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                AppToast.show("Saved to Playlist")
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Go to album", color = textColor, fontSize = 17.sp) },
-            leadingIcon = { Icon(Icons.Default.Album, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                onGoToAlbum()
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Go to artist", color = textColor, fontSize = 17.sp) },
-            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                onGoToArtist()
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Share", color = textColor, fontSize = 17.sp) },
-            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                try {
-                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "audio/*"
-                        putExtra(android.content.Intent.EXTRA_STREAM, track.uri)
-                        putExtra(android.content.Intent.EXTRA_TEXT, "${track.title} - ${track.artist}")
-                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Track"))
-                } catch (e: Exception) {
-                    AppToast.show("Cannot share track: ${e.message}")
+        if (!track.isRemoteTrack) {
+            DropdownMenuItem(
+                text = { Text("Add to playlist", color = textColor, fontSize = 17.sp) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    AppToast.show("Saved to Playlist")
                 }
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Set as Ringtone", color = textColor, fontSize = 17.sp) },
-            leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                onOpenRingtoneCutter()
-            }
-        )
+            )
+            DropdownMenuItem(
+                text = { Text("Go to album", color = textColor, fontSize = 17.sp) },
+                leadingIcon = { Icon(Icons.Default.Album, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    onGoToAlbum()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Go to artist", color = textColor, fontSize = 17.sp) },
+                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    onGoToArtist()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Share", color = textColor, fontSize = 17.sp) },
+                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    try {
+                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "audio/*"
+                            putExtra(android.content.Intent.EXTRA_STREAM, track.uri)
+                            putExtra(android.content.Intent.EXTRA_TEXT, "${track.title} - ${track.artist}")
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Track"))
+                    } catch (e: Exception) {
+                        AppToast.show("Cannot share track: ${e.message}")
+                    }
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Set as Ringtone", color = textColor, fontSize = 17.sp) },
+                leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    onOpenRingtoneCutter()
+                }
+            )
+        }
         DropdownMenuItem(
             text = { Text("Details", color = textColor, fontSize = 17.sp) },
             leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
@@ -1913,31 +1915,33 @@ fun SongOptionsMenu(
                 onShowDetails()
             }
         )
-        DropdownMenuItem(
-            text = { Text("Edit Tags", color = textColor, fontSize = 17.sp) },
-            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                onOpenTagEditor()
-            }
-        )
+        if (!track.isRemoteTrack) {
+            DropdownMenuItem(
+                text = { Text("Edit Tags", color = textColor, fontSize = 17.sp) },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    onOpenTagEditor()
+                }
+            )
 
-        DropdownMenuItem(
-            text = { Text("Blacklist Song", color = textColor, fontSize = 17.sp) },
-            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                onBlacklist()
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Delete from device", color = Color(0xFFFF5252), fontSize = 15.sp) },
-            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp)) },
-            onClick = {
-                onDismissRequest()
-                onDelete()
-            }
-        )
+            DropdownMenuItem(
+                text = { Text("Blacklist Song", color = textColor, fontSize = 17.sp) },
+                leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    onBlacklist()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Delete from device", color = Color(0xFFFF5252), fontSize = 15.sp) },
+                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    onDelete()
+                }
+            )
+        }
             }
         }
     }

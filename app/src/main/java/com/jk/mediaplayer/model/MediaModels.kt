@@ -72,6 +72,9 @@ data class AudioItem(
 ) {
     val durationFormatted: String
         get() = formatDuration(duration)
+
+    val isRemoteTrack: Boolean
+        get() = path.startsWith("jkext://") || path.startsWith("http://") || path.startsWith("https://")
 }
 
 @Immutable
