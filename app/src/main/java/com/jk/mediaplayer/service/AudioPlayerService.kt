@@ -579,7 +579,7 @@ class AudioPlayerService : Service() {
 
                     val updatedTrack = track.copy(
                         duration = if (resolved.durationMs > 0L) resolved.durationMs else track.duration,
-                        onlineArtUrl = resolved.artworkUrl ?: track.onlineArtUrl
+                        onlineArtUrl = track.onlineArtUrl?.takeIf { it.isNotBlank() } ?: resolved.artworkUrl
                     )
                     if (updatedTrack != track) {
                         _currentTrack.value = updatedTrack
