@@ -89,6 +89,12 @@ class AudioPlayerService : Service() {
     private val _currentTrack = MutableStateFlow<AudioItem?>(null)
     val currentTrack: StateFlow<AudioItem?> = _currentTrack.asStateFlow()
 
+    private val _isTrackLoading = MutableStateFlow(false)
+    val isTrackLoading: StateFlow<Boolean> = _isTrackLoading.asStateFlow()
+
+    private var pendingFallbackUrl: String? = null
+    private var pendingFallbackHeaders: Map<String, String> = emptyMap()
+
     private val _playlist = MutableStateFlow<List<AudioItem>>(emptyList())
     val playlist: StateFlow<List<AudioItem>> = _playlist.asStateFlow()
 
@@ -139,7 +145,10 @@ class AudioPlayerService : Service() {
             }
             onError = { msg ->
                 scope.launch(Dispatchers.Main) {
-                    _playbackError.value = msg
+                    if (pendingFallbackUrl.isNullOrBlank()) {
+                        _isTrackLoading.value = false
+                        _playbackError.value = msg
+                    }
                 }
             }
         }
@@ -151,20 +160,48 @@ class AudioPlayerService : Service() {
         scope.launch {
             playerController?.isPlaying?.collect { isPlaying ->
                 if (isPlaying) {
+                    _isTrackLoading.value = false
                     acquireWakeLock()
                 } else {
                     // Release the partial wake lock when paused so the device can enter deep sleep.
                     releaseWakeLock()
                 }
-                updatePlaybackState(isPlaying)
+                val loadingNow = !isPlaying && _isTrackLoading.value
+                updatePlaybackState(isPlaying, buffering = loadingNow)
                 _currentTrack.value?.let { showNotification(it, isPlaying, currentArtBitmap) }
+            }
+        }
+
+        scope.launch {
+            playerController?.isBuffering?.collect { isBuffering ->
+                val curPath = _currentTrack.value?.path
+                val isOnlineOrExt = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(curPath) ||
+                    curPath?.startsWith("http://") == true ||
+                    curPath?.startsWith("https://") == true
+                if (!isOnlineOrExt) return@collect
+                val playing = playerController?.isPlaying?.value == true
+                val loading = isBuffering && !playing
+                if (loading || extensionResolveJob?.isActive != true) {
+                    _isTrackLoading.value = loading
+                }
+                updatePlaybackState(playing, buffering = _isTrackLoading.value)
             }
         }
 
         scope.launch {
             playerController?.encounteredError?.collect { err ->
                 if (err != null) {
-                    _playbackError.value = err
+                    val fallback = pendingFallbackUrl
+                    if (!fallback.isNullOrBlank()) {
+                        val fbHeaders = pendingFallbackHeaders
+                        pendingFallbackUrl = null
+                        pendingFallbackHeaders = emptyMap()
+                        _isTrackLoading.value = true
+                        playerController?.playMedia(fallback, Uri.parse(fallback), 0L, null, null, fbHeaders)
+                    } else {
+                        _isTrackLoading.value = false
+                        _playbackError.value = err
+                    }
                 }
             }
         }
@@ -472,12 +509,16 @@ class AudioPlayerService : Service() {
         if (tracks.isEmpty() || currentIndex !in tracks.indices) return
         val track = tracks[currentIndex]
         _currentTrack.value = track
+        _playbackError.value = null
+        pendingFallbackUrl = null
+        pendingFallbackHeaders = emptyMap()
         lastPlayStartTime = System.currentTimeMillis()
         extensionResolveJob?.cancel()
         extensionResolveJob = null
 
         val isExtTrack = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(track.path)
         if (!isExtTrack) {
+            _isTrackLoading.value = false
             prefsManager.recordTrackPlayed(track.id)
             prefsManager.savePlaybackSession(track.id, tracks.map { it.id }, currentIndex, _playbackSource.value)
         }
@@ -491,7 +532,11 @@ class AudioPlayerService : Service() {
         }
         requestAudioFocus()
         if (isExtTrack) {
-            updateTrackMetadataAndNotification(track, isPlaying = true)
+            // Stop previous track immediately so old audio never keeps playing while resolving.
+            playerController?.stop()
+            _isTrackLoading.value = true
+            updatePlaybackState(isPlaying = false, customPosition = 0L, buffering = true)
+            updateTrackMetadataAndNotification(track, isPlaying = false)
             extensionResolveJob = scope.launch(Dispatchers.IO) {
                 val resolved = com.jk.mediaplayer.extensions.MusicExtensionManager.resolveStream(
                     this@AudioPlayerService,
@@ -500,13 +545,21 @@ class AudioPlayerService : Service() {
                 withContext(Dispatchers.Main) {
                     if (_currentTrack.value?.id != track.id) return@withContext
                     if (resolved == null) {
-                        com.jk.mediaplayer.ui.common.AppToast.show("Could not resolve stream from ${track.formatBadge}")
-                        updatePlaybackState(false)
+                        _isTrackLoading.value = false
+                        com.jk.mediaplayer.ui.common.AppToast.show("Could not load track from ${track.formatBadge}")
+                        updatePlaybackState(isPlaying = false, buffering = false)
+                        showNotification(track, isPlaying = false, artBitmap = currentArtBitmap)
                         return@withContext
                     }
+                    val headers = buildMap {
+                        resolved.userAgent?.let { put("User-Agent", it) }
+                    }
+                    pendingFallbackUrl = resolved.fallbackUrl
+                    pendingFallbackHeaders = headers
+
                     val updatedTrack = track.copy(
                         duration = if (resolved.durationMs > 0L) resolved.durationMs else track.duration,
-                        onlineArtUrl = resolved.artworkUrl ?: track.onlineArtUrl
+                        onlineArtUrl = track.onlineArtUrl ?: resolved.artworkUrl
                     )
                     if (updatedTrack != track) {
                         _currentTrack.value = updatedTrack
@@ -516,9 +569,16 @@ class AudioPlayerService : Service() {
                             pl[idx] = updatedTrack
                             _playlist.value = pl
                         }
-                        updateTrackMetadataAndNotification(updatedTrack, isPlaying = true)
+                        updateTrackMetadataAndNotification(updatedTrack, isPlaying = false)
                     }
-                    playerController?.playMedia(resolved.streamUrl, Uri.parse(resolved.streamUrl))
+                    playerController?.playMedia(
+                        resolved.streamUrl,
+                        Uri.parse(resolved.streamUrl),
+                        0L,
+                        null,
+                        null,
+                        headers
+                    )
                 }
             }
             return
@@ -584,11 +644,13 @@ class AudioPlayerService : Service() {
             val metadata = metadataBuilder.build()
 
             withContext(Dispatchers.Main) {
+                if (_currentTrack.value?.id != track.id) return@withContext
                 mediaSession?.setMetadata(metadata)
-                showNotification(track.copy(artist = displayArtist), isPlaying, bitmap)
+                val livePlaying = playerController?.isPlaying?.value ?: isPlaying
+                showNotification(track.copy(artist = displayArtist), livePlaying, bitmap)
                 // Republish after the metadata lands so lockscreen / QS controls pick up the
-                // fresh like state (the custom action icon lives in PlaybackState).
-                updatePlaybackState(playerController?.isPlaying?.value ?: isPlaying)
+                // fresh like state and stay synced with buffering/playing state.
+                updatePlaybackState(livePlaying, buffering = !livePlaying && _isTrackLoading.value)
             }
         }
     }
@@ -613,20 +675,25 @@ class AudioPlayerService : Service() {
                     decodeByteArrayDownsampled(bytes, targetPx)?.let { return it }
                 }
             }
-            val mmr = MediaMetadataRetriever()
-            try {
-                if (track.path.isNotEmpty() && File(track.path).exists()) {
-                    mmr.setDataSource(track.path)
-                } else {
-                    mmr.setDataSource(this, track.uri)
+            val isRemoteOrExt = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(track.path) ||
+                track.path.startsWith("http://") ||
+                track.path.startsWith("https://")
+            if (!isRemoteOrExt) {
+                val mmr = MediaMetadataRetriever()
+                try {
+                    if (track.path.isNotEmpty() && File(track.path).exists()) {
+                        mmr.setDataSource(track.path)
+                    } else {
+                        mmr.setDataSource(this, track.uri)
+                    }
+                    val raw = mmr.embeddedPicture
+                    if (raw != null) {
+                        decodeByteArrayDownsampled(raw, targetPx)?.let { return it }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { mmr.release() } catch (_: Exception) {}
                 }
-                val raw = mmr.embeddedPicture
-                if (raw != null) {
-                    decodeByteArrayDownsampled(raw, targetPx)?.let { return it }
-                }
-            } catch (_: Exception) {
-            } finally {
-                try { mmr.release() } catch (_: Exception) {}
             }
             val onlineArt = track.onlineArtUrl
                 ?: com.jk.mediaplayer.data.OnlineMetadataFetcher.getCachedAlbumArtUrl(this, track.artist, track.album, track.title)

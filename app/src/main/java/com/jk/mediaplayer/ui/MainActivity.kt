@@ -683,6 +683,7 @@ fun MusicAppRoot(
 
     var currentTrack by remember { mutableStateOf<AudioItem?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
+    var isTrackLoading by remember { mutableStateOf(false) }
     val currentTimeState = remember { mutableLongStateOf(0L) }
     var totalDuration by remember { mutableLongStateOf(0L) }
     var playbackError by remember { mutableStateOf<String?>(null) }
@@ -727,6 +728,7 @@ fun MusicAppRoot(
     LaunchedEffect(audioService) {
         val service = audioService ?: return@LaunchedEffect
         launch { service.currentTrack.collect { currentTrack = it } }
+        launch { service.isTrackLoading.collect { isTrackLoading = it } }
         launch { service.playerController?.isPlaying?.collect { isPlaying = it } }
         launch { service.playerController?.currentTime?.collect { currentTimeState.longValue = it } }
         launch { service.playerController?.totalDuration?.collect { totalDuration = it } }
@@ -1095,6 +1097,7 @@ fun MusicAppRoot(
                                             track = surfaceTrack,
                                             backgroundColor = playerSurfaceTint,
                                             isPlaying = isPlaying,
+                                            isLoading = isTrackLoading,
                                             playbackTime = playbackTimeProvider,
                                             totalDurationMs = totalDuration,
                                             onTogglePlayPause = { audioService?.togglePlayPause() },
@@ -1363,9 +1366,11 @@ private fun NowPlayingHost(
     modifier: Modifier = Modifier
 ) {
     val volume by audioService?.vlcVolume?.collectAsState() ?: remember { mutableIntStateOf(100) }
+    val isLoading by audioService?.isTrackLoading?.collectAsState() ?: remember { mutableStateOf(false) }
     NowPlayingSheet(
         track = track,
         isPlaying = isPlaying,
+        isLoading = isLoading,
         playbackTime = playbackTime,
         totalDurationMs = totalDurationMs,
         playlist = playlist,

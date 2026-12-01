@@ -172,6 +172,7 @@ fun NowPlayingSheet(
     onSeekTo: (Long) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
     playlist: List<AudioItem> = emptyList(),
     playbackSource: String = "All Songs",
     repeatMode: Int = 0,
@@ -1453,12 +1454,20 @@ fun NowPlayingSheet(
                         .clickable(onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = if (isDark) Color.Black else Color.White,
-                        modifier = Modifier.size(40.dp)
-                    )
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            color = if (isDark) Color.Black else Color.White,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = if (isDark) Color.Black else Color.White,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
                 }
 
                 SeekHoldButton(
@@ -1687,12 +1696,20 @@ fun NowPlayingSheet(
                             .clickable(onClick = onTogglePlayPause)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = if (isDark) Color.Black else Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = if (isDark) Color.Black else Color.White,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = if (isDark) Color.Black else Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {

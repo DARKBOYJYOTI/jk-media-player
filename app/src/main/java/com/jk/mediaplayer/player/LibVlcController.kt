@@ -762,10 +762,9 @@ class LibVlcController(
                 ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".alac", ".dsd"
             ).any { path.endsWith(it, true) }
             if (isOnlineStream) {
-                // Audio-only streams use an 800 ms cache for instant start; HD online videos
-                // (e.g. 1080p MKV over HTTP) need a 5 s buffer to prevent PCR-too-late underruns
-                // and mid-GOP MediaCodec flushes.
-                media.addOption(":network-caching=${if (audioOnly) 800 else 5000}")
+                // Audio-only streams use a 1500 ms cache to prevent mid-track underruns on mobile
+                // networks; HD online videos use 5 s to prevent PCR-too-late underruns.
+                media.addOption(":network-caching=${if (audioOnly) 1500 else 5000}")
                 media.addOption(":http-reconnect")
                 httpHeaders["User-Agent"]?.let { media.addOption(":http-user-agent=$it") }
                 httpHeaders["Referer"]?.let { media.addOption(":http-referrer=$it") }

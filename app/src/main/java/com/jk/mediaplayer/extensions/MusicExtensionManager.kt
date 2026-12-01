@@ -52,6 +52,8 @@ object MusicExtensionManager {
 
     data class ResolvedStream(
         val streamUrl: String,
+        val fallbackUrl: String?,
+        val userAgent: String?,
         val durationMs: Long,
         val artworkUrl: String?
     )
@@ -190,10 +192,14 @@ object MusicExtensionManager {
             val res = context.contentResolver.call(uri, METHOD_RESOLVE, remoteId, null) ?: return@withContext null
             val streamUrl = res.getString("stream_url")?.trim().orEmpty()
             if (!isSafeStreamUrl(streamUrl)) return@withContext null
+            val fallbackUrl = res.getString("fallback_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
+            val userAgent = res.getString("user_agent")?.trim()?.takeIf { it.isNotBlank() }
             val durationMs = res.getLong("duration_ms", 0L).coerceAtLeast(0L)
             val artworkUrl = res.getString("artwork_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
             ResolvedStream(
                 streamUrl = streamUrl,
+                fallbackUrl = fallbackUrl,
+                userAgent = userAgent,
                 durationMs = durationMs,
                 artworkUrl = artworkUrl
             )
