@@ -75,6 +75,20 @@ data class AudioItem(
 
     val isRemoteTrack: Boolean
         get() = path.startsWith("jkext://") || path.startsWith("http://") || path.startsWith("https://")
+
+    val shareableRemoteUrl: String?
+        get() {
+            if (path.startsWith("http://") || path.startsWith("https://")) return path
+            if (path.startsWith("jkext://")) {
+                val parsed = try { Uri.parse(path) } catch (_: Exception) { null }
+                val encodedId = parsed?.encodedPath?.removePrefix("/") ?: return null
+                val decoded = Uri.decode(encodedId).trim()
+                if (decoded.startsWith("http://") || decoded.startsWith("https://")) {
+                    return decoded
+                }
+            }
+            return null
+        }
 }
 
 @Immutable

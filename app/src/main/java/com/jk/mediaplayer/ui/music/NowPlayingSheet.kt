@@ -741,15 +741,15 @@ fun NowPlayingSheet(
                                 }
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text("Share", color = playerTextColorPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = playerTextColorPrimary) },
+                            onClick = {
+                                showPlayerDropdown = false
+                                shareTrack(context, track)
+                            }
+                        )
                         if (!track.isRemoteTrack) {
-                            DropdownMenuItem(
-                                text = { Text("Share", color = playerTextColorPrimary) },
-                                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = playerTextColorPrimary) },
-                                onClick = {
-                                    showPlayerDropdown = false
-                                    shareTrack(context, track)
-                                }
-                            )
                             DropdownMenuItem(
                                 text = { Text("Go to album", color = playerTextColorPrimary) },
                                 leadingIcon = { Icon(Icons.Default.Album, contentDescription = null, tint = playerTextColorPrimary) },
@@ -2159,69 +2159,71 @@ fun NowPlayingSheet(
                         }
                     }
 
-                    // 4. Go to artist
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                menuTargetTrack = null
-                                onGoToArtist(targetTrack.artist)
-                                dismissSmoothly()
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Go to artist",
-                            tint = playerIconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text("Go to artist", color = playerTextColorPrimary, fontSize = 17.sp)
-                    }
+                    if (!targetTrack.isRemoteTrack) {
+                        // 4. Go to artist
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    menuTargetTrack = null
+                                    onGoToArtist(targetTrack.artist)
+                                    dismissSmoothly()
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = "Go to artist",
+                                tint = playerIconTint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text("Go to artist", color = playerTextColorPrimary, fontSize = 17.sp)
+                        }
 
-                    // 5. Go to album
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                menuTargetTrack = null
-                                onGoToAlbum(targetTrack.album)
-                                dismissSmoothly()
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Album,
-                            contentDescription = "Go to album",
-                            tint = playerIconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text("Go to album", color = playerTextColorPrimary, fontSize = 17.sp)
-                    }
+                        // 5. Go to album
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    menuTargetTrack = null
+                                    onGoToAlbum(targetTrack.album)
+                                    dismissSmoothly()
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Album,
+                                contentDescription = "Go to album",
+                                tint = playerIconTint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text("Go to album", color = playerTextColorPrimary, fontSize = 17.sp)
+                        }
 
-                    // 6. Set as Ringtone
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                ringtoneTrack = targetTrack
-                                menuTargetTrack = null
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ContentCut,
-                            contentDescription = "Set as Ringtone",
-                            tint = playerIconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text("Set as Ringtone", color = playerTextColorPrimary, fontSize = 17.sp)
+                        // 6. Set as Ringtone
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    ringtoneTrack = targetTrack
+                                    menuTargetTrack = null
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCut,
+                                contentDescription = "Set as Ringtone",
+                                tint = playerIconTint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text("Set as Ringtone", color = playerTextColorPrimary, fontSize = 17.sp)
+                        }
                     }
 
                     // 7. Share
@@ -2289,47 +2291,49 @@ fun NowPlayingSheet(
                         }
                     }
 
-                    // 10. Blacklist Song
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val target = targetTrack
-                                menuTargetTrack = null
-                                blacklistConfirmTrack = target
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Block,
-                            contentDescription = "Blacklist Song",
-                            tint = Color(0xFFFF5252),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text("Blacklist Song", color = Color(0xFFFF5252), fontSize = 17.sp)
-                    }
+                    if (!targetTrack.isRemoteTrack) {
+                        // 10. Blacklist Song
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val target = targetTrack
+                                    menuTargetTrack = null
+                                    blacklistConfirmTrack = target
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Block,
+                                contentDescription = "Blacklist Song",
+                                tint = Color(0xFFFF5252),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text("Blacklist Song", color = Color(0xFFFF5252), fontSize = 17.sp)
+                        }
 
-                    // 11. Delete from device
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                menuTargetTrack = null
-                                onDeleteTrack(targetTrack)
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Delete from device",
-                            tint = Color(0xFFFF5252),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text("Delete from device", color = Color(0xFFFF5252), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        // 11. Delete from device
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    menuTargetTrack = null
+                                    onDeleteTrack(targetTrack)
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Delete from device",
+                                tint = Color(0xFFFF5252),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text("Delete from device", color = Color(0xFFFF5252), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -3086,11 +3090,20 @@ private fun shareTrack(
     track: AudioItem
 ) {
     try {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "audio/*"
-            putExtra(Intent.EXTRA_STREAM, track.uri)
-            putExtra(Intent.EXTRA_TEXT, "${track.title} - ${track.artist}")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val remoteUrl = track.shareableRemoteUrl
+        val shareIntent = if (track.isRemoteTrack && !remoteUrl.isNullOrBlank()) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, track.title)
+                putExtra(Intent.EXTRA_TEXT, "${track.title} - ${track.artist}\n$remoteUrl")
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "audio/*"
+                putExtra(Intent.EXTRA_STREAM, track.uri)
+                putExtra(Intent.EXTRA_TEXT, "${track.title} - ${track.artist}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share Track"))
     } catch (e: Exception) {

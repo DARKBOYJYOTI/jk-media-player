@@ -1881,24 +1881,6 @@ fun SongOptionsMenu(
                 }
             )
             DropdownMenuItem(
-                text = { Text("Share", color = textColor, fontSize = 17.sp) },
-                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
-                onClick = {
-                    onDismissRequest()
-                    try {
-                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "audio/*"
-                            putExtra(android.content.Intent.EXTRA_STREAM, track.uri)
-                            putExtra(android.content.Intent.EXTRA_TEXT, "${track.title} - ${track.artist}")
-                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Track"))
-                    } catch (e: Exception) {
-                        AppToast.show("Cannot share track: ${e.message}")
-                    }
-                }
-            )
-            DropdownMenuItem(
                 text = { Text("Set as Ringtone", color = textColor, fontSize = 17.sp) },
                 leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
                 onClick = {
@@ -1907,6 +1889,33 @@ fun SongOptionsMenu(
                 }
             )
         }
+        DropdownMenuItem(
+            text = { Text("Share", color = textColor, fontSize = 17.sp) },
+            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+            onClick = {
+                onDismissRequest()
+                try {
+                    val remoteUrl = track.shareableRemoteUrl
+                    val shareIntent = if (track.isRemoteTrack && !remoteUrl.isNullOrBlank()) {
+                        android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, track.title)
+                            putExtra(android.content.Intent.EXTRA_TEXT, "${track.title} - ${track.artist}\n$remoteUrl")
+                        }
+                    } else {
+                        android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "audio/*"
+                            putExtra(android.content.Intent.EXTRA_STREAM, track.uri)
+                            putExtra(android.content.Intent.EXTRA_TEXT, "${track.title} - ${track.artist}")
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
+                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Track"))
+                } catch (e: Exception) {
+                    AppToast.show("Cannot share track: ${e.message}")
+                }
+            }
+        )
         DropdownMenuItem(
             text = { Text("Details", color = textColor, fontSize = 17.sp) },
             leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
@@ -2093,7 +2102,11 @@ fun MusicTrackDetailsDialog(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "$durStr  •  ${fileSizeStr.ifEmpty { formatExt }}",
+                            text = if (track.isRemoteTrack) {
+                                "$durStr  •  Online Stream"
+                            } else {
+                                "$durStr  •  ${fileSizeStr.ifEmpty { formatExt }}"
+                            },
                             color = textSecondary,
                             fontSize = 13.sp
                         )
@@ -2117,191 +2130,253 @@ fun MusicTrackDetailsDialog(
                         .weight(1f, fill = false)
                         .verticalScroll(scrollState)
                 ) {
-                    AudioTechSpecRow("Format / Container", formatExt)
-                    AudioTechSpecDivider(isDark)
+                    if (track.isRemoteTrack) {
+                        val displayUrl = track.shareableRemoteUrl ?: track.path.ifEmpty { track.uri.toString() }
+                        AudioTechSpecRow("Type", "Online Stream")
+                        AudioTechSpecDivider(isDark)
 
-                    AudioTechSpecRow("Title", cleanTitle)
-                    AudioTechSpecDivider(isDark)
+                        AudioTechSpecRow("Source", cleanAlbum)
+                        AudioTechSpecDivider(isDark)
 
-                    // Clickable Artist Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onDismiss()
-                                onGoToArtist(track.artist)
-                            }
-                            .padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Artist",
-                            color = textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = cleanArtist,
-                                color = textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                                contentDescription = null,
-                                tint = textSecondary,
-                                modifier = Modifier.size(11.dp)
-                            )
+                        if (track.formatBadge.isNotBlank() && !track.formatBadge.equals(cleanAlbum, ignoreCase = true)) {
+                            AudioTechSpecRow("Extension", track.formatBadge)
+                            AudioTechSpecDivider(isDark)
                         }
-                    }
-                    AudioTechSpecDivider(isDark)
 
-                    // Clickable Album Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onDismiss()
-                                onGoToAlbum(track.album)
-                            }
-                            .padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Album",
-                            color = textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                        AudioTechSpecRow("Title", cleanTitle)
+                        AudioTechSpecDivider(isDark)
+
+                        AudioTechSpecRow("Artist", cleanArtist)
+                        AudioTechSpecDivider(isDark)
+
+                        AudioTechSpecRow("Duration", durStr)
+                        AudioTechSpecDivider(isDark)
+
+                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
                             Text(
-                                text = cleanAlbum,
-                                color = textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                                contentDescription = null,
-                                tint = textSecondary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                    AudioTechSpecDivider(isDark)
-
-                    // Clickable Folder Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onDismiss()
-                                onGoToFolder(parentFolder)
-                            }
-                            .padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Folder",
-                            color = textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = parentFolder.name,
-                                color = textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                                contentDescription = null,
-                                tint = textSecondary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                    AudioTechSpecDivider(isDark)
-
-                    AudioTechSpecRow("Duration", durStr)
-                    AudioTechSpecDivider(isDark)
-
-                    if (fileSizeStr.isNotBlank()) {
-                        AudioTechSpecRow("File Size", fileSizeStr)
-                        AudioTechSpecDivider(isDark)
-                    }
-
-                    if (!bitrateStr.isNullOrBlank()) {
-                        AudioTechSpecRow("Bitrate", bitrateStr!!)
-                        AudioTechSpecDivider(isDark)
-                    }
-
-                    if (!sampleRateStr.isNullOrBlank()) {
-                        AudioTechSpecRow("Sample Rate", sampleRateStr!!)
-                        AudioTechSpecDivider(isDark)
-                    }
-
-                    if (dateAddedFormatted.isNotBlank()) {
-                        AudioTechSpecRow("Date Added", dateAddedFormatted)
-                        AudioTechSpecDivider(isDark)
-                    }
-
-                    // Location with 1-Tap Copy
-                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                        Text(
-                            text = "Location",
-                            color = textSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = track.path.ifEmpty { track.uri.toString() },
-                                color = textPrimary.copy(alpha = 0.85f),
+                                text = "URL",
+                                color = textSecondary,
                                 fontSize = 11.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                fontWeight = FontWeight.Medium
                             )
-                            IconButton(
-                                onClick = {
-                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                    val clip = android.content.ClipData.newPlainText("File Path", track.path)
-                                    clipboard?.setPrimaryClip(clip)
-                                    com.jk.mediaplayer.ui.common.AppToast.show("File path copied to clipboard")
-                                },
-                                modifier = Modifier.size(32.dp)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "Copy Path",
-                                    tint = MusicRed,
-                                    modifier = Modifier.size(16.dp)
+                                Text(
+                                    text = displayUrl,
+                                    color = textPrimary.copy(alpha = 0.85f),
+                                    fontSize = 11.5.sp,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                IconButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        val clip = android.content.ClipData.newPlainText("Track URL", displayUrl)
+                                        clipboard?.setPrimaryClip(clip)
+                                        com.jk.mediaplayer.ui.common.AppToast.show("URL copied to clipboard")
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy URL",
+                                        tint = MusicRed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        AudioTechSpecRow("Format / Container", formatExt)
+                        AudioTechSpecDivider(isDark)
+
+                        AudioTechSpecRow("Title", cleanTitle)
+                        AudioTechSpecDivider(isDark)
+
+                        // Clickable Artist Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onDismiss()
+                                    onGoToArtist(track.artist)
+                                }
+                                .padding(vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Artist",
+                                color = textSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = cleanArtist,
+                                    color = textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                                    contentDescription = null,
+                                    tint = textSecondary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                        AudioTechSpecDivider(isDark)
+
+                        // Clickable Album Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onDismiss()
+                                    onGoToAlbum(track.album)
+                                }
+                                .padding(vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Album",
+                                color = textSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = cleanAlbum,
+                                    color = textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                                    contentDescription = null,
+                                    tint = textSecondary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                        AudioTechSpecDivider(isDark)
+
+                        // Clickable Folder Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onDismiss()
+                                    onGoToFolder(parentFolder)
+                                }
+                                .padding(vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Folder",
+                                color = textSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = parentFolder.name,
+                                    color = textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                                    contentDescription = null,
+                                    tint = textSecondary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                        AudioTechSpecDivider(isDark)
+
+                        AudioTechSpecRow("Duration", durStr)
+                        AudioTechSpecDivider(isDark)
+
+                        if (fileSizeStr.isNotBlank()) {
+                            AudioTechSpecRow("File Size", fileSizeStr)
+                            AudioTechSpecDivider(isDark)
+                        }
+
+                        if (!bitrateStr.isNullOrBlank()) {
+                            AudioTechSpecRow("Bitrate", bitrateStr!!)
+                            AudioTechSpecDivider(isDark)
+                        }
+
+                        if (!sampleRateStr.isNullOrBlank()) {
+                            AudioTechSpecRow("Sample Rate", sampleRateStr!!)
+                            AudioTechSpecDivider(isDark)
+                        }
+
+                        if (dateAddedFormatted.isNotBlank()) {
+                            AudioTechSpecRow("Date Added", dateAddedFormatted)
+                            AudioTechSpecDivider(isDark)
+                        }
+
+                        // Location with 1-Tap Copy
+                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                            Text(
+                                text = "Location",
+                                color = textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = track.path.ifEmpty { track.uri.toString() },
+                                    color = textPrimary.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        val clip = android.content.ClipData.newPlainText("File Path", track.path)
+                                        clipboard?.setPrimaryClip(clip)
+                                        com.jk.mediaplayer.ui.common.AppToast.show("File path copied to clipboard")
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy Path",
+                                        tint = MusicRed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
