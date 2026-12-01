@@ -546,7 +546,7 @@ fun SettingsScreen(
             MusicExtensionsManagerScreen(
                 prefsManager = prefsManager,
                 isDark = isDark,
-                bgColor = bgColor,
+                bgColor = MaterialTheme.colorScheme.background,
                 cardBg = cardBg,
                 cardBorder = cardBorder,
                 textPrimary = textPrimary,
@@ -687,7 +687,7 @@ private fun MusicExtensionsManagerScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = textPrimary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 if (ext.description.isNotBlank()) {
                                     Text(
@@ -695,7 +695,7 @@ private fun MusicExtensionsManagerScreen(
                                         fontSize = 12.5.sp,
                                         color = textSecondary,
                                         maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
@@ -703,7 +703,7 @@ private fun MusicExtensionsManagerScreen(
                                     fontSize = 11.sp,
                                     color = textSecondary.copy(alpha = 0.75f),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
                             Spacer(Modifier.width(8.dp))

@@ -464,7 +464,7 @@ class AudioPlayerService : Service() {
         updateTrackMetadataAndNotification(streamItem, isPlaying = true)
     }
 
-    private var extensionResolveJob: Job? = null
+    private var extensionResolveJob: kotlinx.coroutines.Job? = null
 
     private fun playCurrent() {
         acquireWakeLock()
