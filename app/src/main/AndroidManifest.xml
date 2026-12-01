@@ -24,13 +24,16 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Package visibility for Android 11+ to query and launch external Equalizer panels -->
+    <!-- Package visibility for Android 11+ to query external Equalizer panels and Music Extensions -->
     <queries>
         <intent>
             <action android:name="android.media.action.DISPLAY_AUDIO_EFFECT_CONTROL_PANEL" />
         </intent>
         <intent>
             <action android:name="android.media.action.OPEN_AUDIO_EFFECT_CONTROL_SESSION" />
+        </intent>
+        <intent>
+            <action android:name="com.jk.mediaplayer.MUSIC_EXTENSION" />
         </intent>
     </queries>
 

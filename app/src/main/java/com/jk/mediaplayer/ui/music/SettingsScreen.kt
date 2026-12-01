@@ -418,6 +418,8 @@ fun SettingsScreen(
                                 networkIconEnabled = it
                                 prefsManager.setNetworkStreamIconEnabled(it)
                             }
+                            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = cardBorder)
+                            SettingsNavigationRow("Extensions", "Manage installed audio source extensions", Icons.Default.Extension, isDark, textPrimary, textSecondary) { activeBlacklistSubScreen = "EXTENSIONS" }
                         }
                     }
                 }
@@ -540,6 +542,188 @@ fun SettingsScreen(
             },
             onBack = { activeBlacklistSubScreen = null }
         )
+        } else if (lastBlacklistSubScreen == "EXTENSIONS") {
+            MusicExtensionsManagerScreen(
+                prefsManager = prefsManager,
+                isDark = isDark,
+                bgColor = bgColor,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                onBack = { activeBlacklistSubScreen = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MusicExtensionsManagerScreen(
+    prefsManager: PreferencesManager,
+    isDark: Boolean,
+    bgColor: Color,
+    cardBg: Color,
+    cardBorder: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    onBack: () -> Unit
+) {
+    androidx.activity.compose.BackHandler { onBack() }
+    val context = LocalContext.current
+    var extensions by remember {
+        mutableStateOf(com.jk.mediaplayer.extensions.MusicExtensionManager.discoverExtensions(context))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = textPrimary)
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "Extensions",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = {
+                    extensions = com.jk.mediaplayer.extensions.MusicExtensionManager.discoverExtensions(context)
+                    AppToast.show("Found ${extensions.size} extension(s)")
+                }
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = textPrimary)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (extensions.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Extension,
+                            contentDescription = null,
+                            tint = MusicRed,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "No Extensions Installed",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Install a compatible JK Music extension APK to search and play external audio sources inside JK Music.",
+                            fontSize = 13.sp,
+                            color = textSecondary,
+                            lineHeight = 19.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                extensions.forEach { ext ->
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MusicRed.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Extension,
+                                    contentDescription = null,
+                                    tint = MusicRed,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${ext.name}  v${ext.versionName}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (ext.description.isNotBlank()) {
+                                    Text(
+                                        text = ext.description,
+                                        fontSize = 12.5.sp,
+                                        color = textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = ext.packageName,
+                                    fontSize = 11.sp,
+                                    color = textSecondary.copy(alpha = 0.75f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = ext.enabled,
+                                onCheckedChange = { checked ->
+                                    prefsManager.setExtensionEnabled(ext.packageName, checked)
+                                    extensions = com.jk.mediaplayer.extensions.MusicExtensionManager.discoverExtensions(context)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = MusicRed,
+                                    uncheckedThumbColor = if (isDark) Color(0xFFB0B3C0) else Color.White,
+                                    uncheckedTrackColor = if (isDark) Color(0xFF2B2D3A) else Color(0xFFD5D9E2)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

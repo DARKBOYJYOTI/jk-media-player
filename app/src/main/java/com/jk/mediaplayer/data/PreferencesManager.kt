@@ -1107,6 +1107,20 @@ fun clearMetadataCache() {
         prefs.edit().putString("subtitle_font_cache_fingerprint", fingerprint).apply()
     }
 
+    fun getDisabledExtensionPackages(): Set<String> {
+        return prefs.getStringSet("disabled_music_extensions", emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun setExtensionEnabled(packageName: String, enabled: Boolean) {
+        val current = getDisabledExtensionPackages().toMutableSet()
+        if (enabled) {
+            current.remove(packageName)
+        } else {
+            current.add(packageName)
+        }
+        prefs.edit().putStringSet("disabled_music_extensions", current).apply()
+    }
+
 }
 
 data class PlaybackSession(

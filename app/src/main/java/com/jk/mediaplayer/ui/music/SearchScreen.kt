@@ -193,6 +193,13 @@ fun SearchScreen(
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val searchPrefs = remember(context) { com.jk.mediaplayer.data.PreferencesManager(context) }
+    val enabledExtensions = remember(context) {
+        com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context)
+    }
+    var isSearchingExtensions by remember { mutableStateOf(false) }
+    var extensionSearchOutcomes by remember {
+        mutableStateOf<List<com.jk.mediaplayer.extensions.MusicExtensionManager.SearchOutcome>>(emptyList())
+    }
 
     // The field stays instant; the scoring pass runs on a slightly settled query.
     var settledQuery by remember { mutableStateOf("") }
@@ -203,6 +210,22 @@ fun SearchScreen(
             kotlinx.coroutines.delay(130)
             settledQuery = searchQuery
         }
+    }
+
+    LaunchedEffect(settledQuery, enabledExtensions) {
+        val trimmed = settledQuery.trim()
+        if (enabledExtensions.isEmpty() || trimmed.length < 2) {
+            isSearchingExtensions = false
+            extensionSearchOutcomes = emptyList()
+            return@LaunchedEffect
+        }
+        isSearchingExtensions = true
+        kotlinx.coroutines.delay(320)
+        extensionSearchOutcomes = com.jk.mediaplayer.extensions.MusicExtensionManager.searchEnabledExtensions(
+            context = context,
+            query = trimmed
+        )
+        isSearchingExtensions = false
     }
 
     // Normalized index: built once per library, reused for every keystroke.
@@ -417,7 +440,13 @@ fun SearchScreen(
         }
 
         // Category Filter Chips Row
-        val categories = listOf("All", "Songs", "Albums", "Artists", "Folders")
+        val categories = remember(enabledExtensions) {
+            if (enabledExtensions.isNotEmpty()) {
+                listOf("All", "Online", "Songs", "Albums", "Artists", "Folders")
+            } else {
+                listOf("All", "Songs", "Albums", "Artists", "Folders")
+            }
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -486,8 +515,11 @@ fun SearchScreen(
                 )
             }
         } else {
-            val totalResults = filteredTracks.size + filteredAlbums.size + filteredArtists.size + filteredFolders.size
-            if (totalResults == 0) {
+            val allExtensionTracks = remember(extensionSearchOutcomes) {
+                extensionSearchOutcomes.flatMap { it.tracks }
+            }
+            val totalResults = filteredTracks.size + filteredAlbums.size + filteredArtists.size + filteredFolders.size + allExtensionTracks.size
+            if (totalResults == 0 && !isSearchingExtensions && extensionSearchOutcomes.all { it.error.isNullOrBlank() }) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -513,6 +545,93 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = bottomContentPadding)
                 ) {
+                    // 0. ONLINE EXTENSIONS (shown when installed & enabled)
+                    if (enabledExtensions.isNotEmpty() && (selectedFilter == "Online" || selectedFilter == "All")) {
+                        if (isSearchingExtensions && allExtensionTracks.isEmpty()) {
+                            item(key = "ext_loading") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = MusicRed,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Searching online extensions...",
+                                        color = textColorSecondary,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        } else if (allExtensionTracks.isNotEmpty()) {
+                            item(key = "ext_header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Online (${allExtensionTracks.size})",
+                                        color = textColorPrimary,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Play all",
+                                        color = MusicRed,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { dismissInput(); onTrackClick(allExtensionTracks, 0) }
+                                            .padding(4.dp)
+                                    )
+                                }
+                            }
+
+                            val extTracksToShow = if (selectedFilter == "All") allExtensionTracks.take(6) else allExtensionTracks
+                            itemsIndexed(extTracksToShow, key = { idx, t -> "ext_${t.id}_$idx" }) { index, track ->
+                                SearchTrackRow(
+                                    track = track,
+                                    isPlayingThis = currentTrack?.id == track.id,
+                                    isPlaying = isPlaying,
+                                    isDark = isDark,
+                                    textColorPrimary = textColorPrimary,
+                                    textColorSecondary = textColorSecondary,
+                                    onClick = { dismissInput(); onTrackClick(allExtensionTracks, index) },
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onGoToAlbum = {},
+                                    onGoToArtist = {},
+                                    onShowDetails = onShowDetails,
+                                    onOpenTagEditor = onOpenTagEditor,
+                                    onOpenRingtoneCutter = onOpenRingtoneCutter,
+                                    onDeleteTrack = onDeleteTrack,
+                                    onBlacklistTrack = onBlacklistTrack
+                                )
+                            }
+                        } else if (selectedFilter == "Online") {
+                            val firstErr = extensionSearchOutcomes.firstNotNullOfOrNull { it.error }
+                            if (!firstErr.isNullOrBlank()) {
+                                item(key = "ext_error") {
+                                    Text(
+                                        text = firstErr,
+                                        color = textColorSecondary,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // 1. ALL or SONGS
                     if ((selectedFilter == "All" || selectedFilter == "Songs") && filteredTracks.isNotEmpty()) {
                         item {

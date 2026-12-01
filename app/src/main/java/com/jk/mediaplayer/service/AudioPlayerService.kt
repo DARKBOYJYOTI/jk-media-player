@@ -464,6 +464,8 @@ class AudioPlayerService : Service() {
         updateTrackMetadataAndNotification(streamItem, isPlaying = true)
     }
 
+    private var extensionResolveJob: Job? = null
+
     private fun playCurrent() {
         acquireWakeLock()
         val tracks = _playlist.value
@@ -471,9 +473,14 @@ class AudioPlayerService : Service() {
         val track = tracks[currentIndex]
         _currentTrack.value = track
         lastPlayStartTime = System.currentTimeMillis()
+        extensionResolveJob?.cancel()
+        extensionResolveJob = null
 
-        prefsManager.recordTrackPlayed(track.id)
-        prefsManager.savePlaybackSession(track.id, tracks.map { it.id }, currentIndex, _playbackSource.value)
+        val isExtTrack = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(track.path)
+        if (!isExtTrack) {
+            prefsManager.recordTrackPlayed(track.id)
+            prefsManager.savePlaybackSession(track.id, tracks.map { it.id }, currentIndex, _playbackSource.value)
+        }
         // This explicit track start supersedes any pending focus-gain resume from old media.
         resumeOnFocusGain = false
         // Clear the previous track's position so the UI never shows a stale time/progress
@@ -483,6 +490,39 @@ class AudioPlayerService : Service() {
             if (playHistory.size > 120) playHistory.removeFirst()
         }
         requestAudioFocus()
+        if (isExtTrack) {
+            updateTrackMetadataAndNotification(track, isPlaying = true)
+            extensionResolveJob = scope.launch(Dispatchers.IO) {
+                val resolved = com.jk.mediaplayer.extensions.MusicExtensionManager.resolveStream(
+                    this@AudioPlayerService,
+                    track.path
+                )
+                withContext(Dispatchers.Main) {
+                    if (_currentTrack.value?.id != track.id) return@withContext
+                    if (resolved == null) {
+                        com.jk.mediaplayer.ui.common.AppToast.show("Could not resolve stream from ${track.formatBadge}")
+                        updatePlaybackState(false)
+                        return@withContext
+                    }
+                    val updatedTrack = track.copy(
+                        duration = if (resolved.durationMs > 0L) resolved.durationMs else track.duration,
+                        onlineArtUrl = resolved.artworkUrl ?: track.onlineArtUrl
+                    )
+                    if (updatedTrack != track) {
+                        _currentTrack.value = updatedTrack
+                        val pl = _playlist.value.toMutableList()
+                        val idx = pl.indexOfFirst { it.id == track.id }
+                        if (idx >= 0) {
+                            pl[idx] = updatedTrack
+                            _playlist.value = pl
+                        }
+                        updateTrackMetadataAndNotification(updatedTrack, isPlaying = true)
+                    }
+                    playerController?.playMedia(resolved.streamUrl, Uri.parse(resolved.streamUrl))
+                }
+            }
+            return
+        }
         playerController?.playMedia(track.path, track.uri)
         updateTrackMetadataAndNotification(track, isPlaying = true)
 
