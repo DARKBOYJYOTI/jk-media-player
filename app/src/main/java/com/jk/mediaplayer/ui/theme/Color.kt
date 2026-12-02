@@ -45,11 +45,11 @@ val TextSecondary = Color(0xFF9EA7B8)
 fun albumSurfaceTint(dominant: Color, isDark: Boolean): Color {
     return if (isDark) {
         val lum = 0.2126f * dominant.red + 0.7152f * dominant.green + 0.0722f * dominant.blue
-        val topFactor = if (lum > 0.35f) 0.35f / lum else 1f
+        val topFactor = if (lum > 0.40f) 0.40f / lum else 1f
         Color(
-            red = (dominant.red * topFactor * 0.65f + 0.02f).coerceIn(0f, 1f),
-            green = (dominant.green * topFactor * 0.65f + 0.02f).coerceIn(0f, 1f),
-            blue = (dominant.blue * topFactor * 0.65f + 0.02f).coerceIn(0f, 1f)
+            red = (dominant.red * topFactor * 0.76f + 0.02f).coerceIn(0f, 1f),
+            green = (dominant.green * topFactor * 0.76f + 0.02f).coerceIn(0f, 1f),
+            blue = (dominant.blue * topFactor * 0.76f + 0.02f).coerceIn(0f, 1f)
         )
     } else {
         Color(

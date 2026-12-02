@@ -39,7 +39,7 @@ object AlbumArtColorExtractor {
         // 2. Check persistent disk cache (fast indexed SharedPreferences)
         try {
             val prefs = getDiskPrefs(context)
-            val persistentKey = "color_${track.id}"
+            val persistentKey = "color_v2_${track.id}"
             if (prefs.contains(persistentKey)) {
                 val argb = prefs.getInt(persistentKey, 0)
                 if (argb != 0) {
@@ -146,27 +146,32 @@ object AlbumArtColorExtractor {
         } catch (_: Exception) {}
 
         val extractedColor = if (bitmap != null) {
-            val palette = Palette.from(bitmap!!).maximumColorCount(12).generate()
-            val swatch = palette.vibrantSwatch
-                ?: palette.dominantSwatch
-                ?: palette.mutedSwatch
-                ?: palette.darkVibrantSwatch
-            if (swatch != null) {
-                Color(swatch.rgb)
+            val palette = Palette.from(bitmap!!).maximumColorCount(16).generate()
+            // Match Android QS / YouTube Music: prefer the majority cover color (dominantSwatch)
+            // when it carries real hue, and fall back to darkVibrant/vibrant only when the
+            // dominant background is near-neutral black/white/gray.
+            val dom = palette.dominantSwatch
+            val swatch = if (dom != null && dom.hsl[1] >= 0.12f && dom.hsl[2] in 0.08f..0.88f) {
+                dom
             } else {
-                fallbackColor(track)
+                palette.darkVibrantSwatch
+                    ?: palette.vibrantSwatch
+                    ?: dom
+                    ?: palette.mutedSwatch
+                    ?: palette.darkMutedSwatch
             }
+            val color = if (swatch != null) Color(swatch.rgb) else fallbackColor(track)
+            colorCache.put(cacheKey, color)
+            // Persist to disk ONLY when extracted from a real bitmap so missing/pending
+            // artwork never locks in a stale fallback color.
+            try {
+                val prefs = getDiskPrefs(context)
+                prefs.edit().putInt("color_v2_${track.id}", color.toArgb()).apply()
+            } catch (_: Exception) {}
+            color
         } else {
             fallbackColor(track)
         }
-
-        colorCache.put(cacheKey, extractedColor)
-        
-        // Persist to disk so future launches load in 0ms without re-extraction
-        try {
-            val prefs = getDiskPrefs(context)
-            prefs.edit().putInt("color_${track.id}", extractedColor.toArgb()).apply()
-        } catch (_: Exception) {}
 
         extractedColor
     }

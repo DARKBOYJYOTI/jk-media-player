@@ -2991,31 +2991,31 @@ private fun ambientGradientColorStops(
 ): Array<Pair<Float, Color>> {
     return if (isDark) {
         val lum = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
-        val topFactor = if (lum > 0.35f) (0.35f / lum) else 1.0f
+        val topFactor = if (lum > 0.40f) 0.40f / lum else 1f
         val r = (color.red * topFactor).coerceIn(0f, 1f)
         val g = (color.green * topFactor).coerceIn(0f, 1f)
         val b = (color.blue * topFactor).coerceIn(0f, 1f)
         arrayOf(
             0.00f to topColor,
             0.20f to Color(
-                red = (r * 0.48f + 0.015f).coerceIn(0f, 1f),
-                green = (g * 0.48f + 0.015f).coerceIn(0f, 1f),
-                blue = (b * 0.48f + 0.015f).coerceIn(0f, 1f)
+                red = (r * 0.56f + 0.015f).coerceIn(0f, 1f),
+                green = (g * 0.56f + 0.015f).coerceIn(0f, 1f),
+                blue = (b * 0.56f + 0.015f).coerceIn(0f, 1f)
             ),
             0.40f to Color(
-                red = (r * 0.30f + 0.01f).coerceIn(0f, 1f),
-                green = (g * 0.30f + 0.01f).coerceIn(0f, 1f),
-                blue = (b * 0.30f + 0.01f).coerceIn(0f, 1f)
+                red = (r * 0.36f + 0.01f).coerceIn(0f, 1f),
+                green = (g * 0.36f + 0.01f).coerceIn(0f, 1f),
+                blue = (b * 0.36f + 0.01f).coerceIn(0f, 1f)
             ),
             0.60f to Color(
-                red = (r * 0.16f + 0.006f).coerceIn(0f, 1f),
-                green = (g * 0.16f + 0.006f).coerceIn(0f, 1f),
-                blue = (b * 0.16f + 0.006f).coerceIn(0f, 1f)
+                red = (r * 0.19f + 0.006f).coerceIn(0f, 1f),
+                green = (g * 0.19f + 0.006f).coerceIn(0f, 1f),
+                blue = (b * 0.19f + 0.006f).coerceIn(0f, 1f)
             ),
             0.80f to Color(
-                red = (r * 0.06f + 0.002f).coerceIn(0f, 1f),
-                green = (g * 0.06f + 0.002f).coerceIn(0f, 1f),
-                blue = (b * 0.06f + 0.002f).coerceIn(0f, 1f)
+                red = (r * 0.07f + 0.002f).coerceIn(0f, 1f),
+                green = (g * 0.07f + 0.002f).coerceIn(0f, 1f),
+                blue = (b * 0.07f + 0.002f).coerceIn(0f, 1f)
             ),
             1.00f to Color(0xFF000000)
         )
