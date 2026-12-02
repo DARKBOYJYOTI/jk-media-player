@@ -102,7 +102,8 @@ import kotlinx.coroutines.withContext
 
 private class PlayerWindowCardShape(
     private val insetPx: Float,
-    private val radiusPx: Float
+    private val radiusPx: Float,
+    private val visibleHeightPx: Float
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -110,13 +111,14 @@ private class PlayerWindowCardShape(
         density: Density
     ): Outline {
         val inset = insetPx.coerceIn(0f, size.width / 2f)
-        val radius = radiusPx.coerceIn(0f, minOf(size.width, size.height) / 2f)
+        val height = visibleHeightPx.coerceIn(1f, size.height)
+        val radius = radiusPx.coerceIn(0f, minOf(size.width - inset * 2f, height) / 2f)
         return Outline.Rounded(
             RoundRect(
                 left = inset,
                 top = 0f,
                 right = size.width - inset,
-                bottom = size.height,
+                bottom = height,
                 cornerRadius = CornerRadius(radius)
             )
         )
@@ -637,11 +639,21 @@ fun MusicAppRoot(
     val coroutineScope = rememberCoroutineScope()
     val playerExpansionProgress = remember { Animatable(0f) }
     var isPlayerCollapsing by remember { mutableStateOf(false) }
+    // Composed once the mini player is touched so the first drag frame never pays for the sheet.
+    var isPlayerPrewarmed by remember { mutableStateOf(false) }
+
     // One settle animation for taps, back presses and flicks, so opening and closing the
     // player share the same spring feel.
     fun settlePlayer(expand: Boolean, initialVelocity: Float = 0f) {
         isPlayerCollapsing = !expand
+        val needsFirstMount = expand && !isPlayerPrewarmed
+        if (expand) isPlayerPrewarmed = true
         coroutineScope.launch {
+            if (needsFirstMount) {
+                // Let NowPlayingHost compose & measure on Frame 1 before starting the spring
+                // clock so Frame 2 begins smoothly at 0% instead of jumping straight to ~50%.
+                withFrameNanos { }
+            }
             playerExpansionProgress.animateTo(
                 targetValue = if (expand) 1f else 0f,
                 animationSpec = spring(
@@ -652,8 +664,6 @@ fun MusicAppRoot(
             )
         }
     }
-    // Composed once the mini player is touched so the first drag frame never pays for the sheet.
-    var isPlayerPrewarmed by remember { mutableStateOf(false) }
     var artTargetRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var heroArtModel by remember { mutableStateOf<AudioItem?>(null) }
     val isPlayerExpanded by remember {
@@ -973,9 +983,16 @@ fun MusicAppRoot(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .layout { measurable, constraints ->
+                                            // Measure at fullHeight whenever expanded/animating so the
+                                            // 3,000-line sheet never re-measures per frame during the
+                                            // spring; only collapse to miniPlayerHeightPx at rest so
+                                            // touches on the bottom nav bar pass through cleanly.
                                             val p = playerExpansionProgress.value.coerceIn(0f, 1f)
-                                            val h = (miniPlayerHeightPx +
-                                                (totalHeightPx - miniPlayerHeightPx) * p).roundToInt()
+                                            val h = if (p < 0.005f) {
+                                                miniPlayerHeightPx.roundToInt()
+                                            } else {
+                                                totalHeightPx.roundToInt()
+                                            }
                                             val placeable = measurable.measure(
                                                 constraints.copy(minHeight = h, maxHeight = h)
                                             )
@@ -983,12 +1000,15 @@ fun MusicAppRoot(
                                         }
                                         .graphicsLayer {
                                             val p = playerExpansionProgress.value.coerceIn(0f, 1f)
+                                            val visibleH = miniPlayerHeightPx +
+                                                (totalHeightPx - miniPlayerHeightPx) * p
                                             translationY = collapsedTopOffsetPx * (1f - p)
                                             val radiusPx = 12.dp.toPx() * (1f - (p * 3f).coerceIn(0f, 1f))
                                             clip = true
                                             shape = PlayerWindowCardShape(
                                                 insetPx = 8.dp.toPx() * (1f - (p / 0.2f).coerceIn(0f, 1f)),
-                                                radiusPx = radiusPx
+                                                radiusPx = radiusPx,
+                                                visibleHeightPx = visibleH
                                             )
                                         }
                                         .drawBehind { drawRect(playerSurfaceTint) }

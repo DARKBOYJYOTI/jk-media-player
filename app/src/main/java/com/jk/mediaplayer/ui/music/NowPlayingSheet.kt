@@ -2,9 +2,6 @@ package com.jk.mediaplayer.ui.music
 
 import com.jk.mediaplayer.ui.common.AppToast
 import android.annotation.SuppressLint
-import android.app.Activity
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
 
 import com.jk.mediaplayer.data.PreferencesManager
 
@@ -324,26 +321,6 @@ fun NowPlayingSheet(
     val playerTextColorPrimary = if (isDark) Color.White else Color(0xFF141416)
     val playerTextColorSecondary = if (isDark) Color(0xFFAAAAAA) else Color(0xFF6B6B76)
     val playerIconTint = if (isDark) Color.White else Color(0xFF141416)
-
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        DisposableEffect(isDark) {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    @Suppress("DEPRECATION")
-                    window.isStatusBarContrastEnforced = false
-                    @Suppress("DEPRECATION")
-                    window.isNavigationBarContrastEnforced = false
-                }
-                val insetsController = WindowCompat.getInsetsController(window, view)
-                insetsController.isAppearanceLightStatusBars = !isDark
-                insetsController.isAppearanceLightNavigationBars = !isDark
-                MiuiDarkModeHelper.apply(window, isDark)
-            }
-            onDispose {}
-        }
-    }
 
     // System Media Volume Control & Output Detection
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
