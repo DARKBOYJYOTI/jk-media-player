@@ -6,12 +6,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import com.jk.mediaplayer.data.AppUpdateChecker
 import com.jk.mediaplayer.data.PreferencesManager
 import com.jk.mediaplayer.model.AudioItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Generic, vendor-neutral discovery and IPC client for external JK Music provider extensions.
@@ -27,6 +31,7 @@ object MusicExtensionManager {
     const val META_NAME = "com.jk.mediaplayer.extension.name"
     const val META_DESCRIPTION = "com.jk.mediaplayer.extension.description"
     const val META_API_VERSION = "com.jk.mediaplayer.extension.api_version"
+    const val META_UPDATE_URL = "com.jk.mediaplayer.extension.update_url"
     const val SUPPORTED_API_VERSION = 1
 
     const val SCHEME_EXTENSION = "jkext"
@@ -43,8 +48,17 @@ object MusicExtensionManager {
         val name: String,
         val description: String,
         val versionName: String,
+        val versionCode: Long,
         val apiVersion: Int,
-        val enabled: Boolean
+        val enabled: Boolean,
+        val updateUrl: String? = null
+    )
+
+    data class ExtensionUpdateInfo(
+        val latestVersion: String,
+        val latestVersionCode: Long,
+        val apkUrl: String,
+        val changelog: String
     )
 
     data class SearchOutcome(
@@ -117,17 +131,24 @@ object MusicExtensionManager {
                 info.loadLabel(pm)?.toString().orEmpty().ifBlank { pkg }
             }
             val fallbackDesc = meta.getString(META_DESCRIPTION)?.trim().orEmpty()
+            val manifestUpdateUrl = meta.getString(META_UPDATE_URL)?.trim()?.takeIf { it.startsWith("https://") }
 
-            val versionName = try {
+            val (versionName, versionCode) = try {
                 val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L))
                 } else {
                     @Suppress("DEPRECATION")
                     pm.getPackageInfo(pkg, 0)
                 }
-                pkgInfo.versionName ?: "1.0"
+                val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pkgInfo.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgInfo.versionCode.toLong()
+                }
+                (pkgInfo.versionName ?: "1.0") to code
             } catch (_: Exception) {
-                "1.0"
+                "1.0" to 0L
             }
 
             results.add(
@@ -137,8 +158,10 @@ object MusicExtensionManager {
                     name = fallbackName,
                     description = fallbackDesc,
                     versionName = versionName,
+                    versionCode = versionCode,
                     apiVersion = apiVersion,
-                    enabled = pkg !in disabledSet
+                    enabled = pkg !in disabledSet,
+                    updateUrl = manifestUpdateUrl
                 )
             )
         }
@@ -156,6 +179,83 @@ object MusicExtensionManager {
             context.contentResolver.call(uri, METHOD_INFO, null, null)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Checks an extension's declared Magisk-style `update.json` URL (or GitHub Releases API URL)
+     * from either its manifest metadata (`com.jk.mediaplayer.extension.update_url`) or `info` IPC.
+     * Returns [ExtensionUpdateInfo] if a newer version with an HTTPS download URL is available.
+     */
+    suspend fun checkForExtensionUpdate(
+        context: Context,
+        ext: InstalledExtension
+    ): ExtensionUpdateInfo? = withContext(Dispatchers.IO) {
+        val updateUrl = ext.updateUrl?.takeIf { it.startsWith("https://") }
+            ?: queryExtensionInfo(context, ext.authority)
+                ?.getString("update_url")
+                ?.trim()
+                ?.takeIf { it.startsWith("https://") }
+            ?: return@withContext null
+
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(updateUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 6_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "JK-MediaPlayer-ExtUpdater")
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+
+            // Support Magisk-style update.json (version, versionCode, apkUrl/zipUrl/downloadUrl, changelog)
+            // as well as GitHub Releases latest API JSON (tag_name, assets, html_url, body).
+            val remoteVersion = json.optString("version", "").trim()
+                .ifBlank { json.optString("tag_name", "").trim() }
+            val remoteVersionCode = json.optLong("versionCode", -1L)
+                .takeIf { it > 0L }
+                ?: json.optLong("version_code", -1L).takeIf { it > 0L }
+                ?: -1L
+
+            val isNewer = when {
+                remoteVersionCode > 0L && ext.versionCode > 0L && remoteVersionCode != ext.versionCode ->
+                    remoteVersionCode > ext.versionCode
+                remoteVersion.isNotBlank() ->
+                    AppUpdateChecker.isNewerVersion(remoteVersion, ext.versionName)
+                else -> false
+            }
+            if (!isNewer) return@withContext null
+
+            val directUrl = listOf(
+                json.optString("apkUrl", "").trim(),
+                json.optString("apk_url", "").trim(),
+                json.optString("downloadUrl", "").trim(),
+                json.optString("download_url", "").trim(),
+                json.optString("zipUrl", "").trim(),
+                AppUpdateChecker.selectBestApkUrl(json.optJSONArray("assets"), Build.SUPPORTED_ABIS).orEmpty(),
+                json.optString("html_url", "").trim()
+            ).firstOrNull { it.startsWith("https://") } ?: return@withContext null
+
+            val changelog = json.optString("changelog", "").trim()
+                .ifBlank { json.optString("body", "").trim() }
+                .take(220)
+
+            val displayVersion = remoteVersion.ifBlank { "v$remoteVersionCode" }
+                .let { if (it.startsWith("v", ignoreCase = true)) it else "v$it" }
+
+            ExtensionUpdateInfo(
+                latestVersion = displayVersion,
+                latestVersionCode = remoteVersionCode.coerceAtLeast(0L),
+                apkUrl = directUrl,
+                changelog = changelog
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 

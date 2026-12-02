@@ -257,6 +257,7 @@ fun SettingsScreen(
                         Triple("APPEARANCE", "Theme, launcher name, font, player volume bar", "APPEARANCE"),
                         Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"),
                         Triple("LIBRARY", "Filters, blacklists, network stream", "LIBRARY"),
+                        Triple("EXTENSIONS", "Installed extensions, toggles, and updates", "EXTENSIONS"),
                         Triple("ABOUT", "About, terms of service, help", "ABOUT")
                     )
                     preferenceRows.forEach { (title, subtitle, key) ->
@@ -418,9 +419,17 @@ fun SettingsScreen(
                                 networkIconEnabled = it
                                 prefsManager.setNetworkStreamIconEnabled(it)
                             }
-                            HorizontalDivider(Modifier.padding(vertical = 12.dp), color = cardBorder)
-                            SettingsNavigationRow("Extensions", "Manage installed audio source extensions", Icons.Default.Extension, isDark, textPrimary, textSecondary) { activeBlacklistSubScreen = "EXTENSIONS" }
                         }
+                    }
+                    "EXTENSIONS" -> {
+                        MusicExtensionsPageContent(
+                            prefsManager = prefsManager,
+                            isDark = isDark,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            textPrimary = textPrimary,
+                            textSecondary = textSecondary
+                        )
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -542,127 +551,166 @@ fun SettingsScreen(
             },
             onBack = { activeBlacklistSubScreen = null }
         )
-        } else if (lastBlacklistSubScreen == "EXTENSIONS") {
-            MusicExtensionsManagerScreen(
-                prefsManager = prefsManager,
-                isDark = isDark,
-                bgColor = MaterialTheme.colorScheme.background,
-                cardBg = cardBg,
-                cardBorder = cardBorder,
-                textPrimary = textPrimary,
-                textSecondary = textSecondary,
-                onBack = { activeBlacklistSubScreen = null }
-            )
         }
     }
 }
 
 @Composable
-private fun MusicExtensionsManagerScreen(
+private fun MusicExtensionsPageContent(
     prefsManager: PreferencesManager,
     isDark: Boolean,
-    bgColor: Color,
     cardBg: Color,
     cardBorder: Color,
     textPrimary: Color,
-    textSecondary: Color,
-    onBack: () -> Unit
+    textSecondary: Color
 ) {
-    androidx.activity.compose.BackHandler { onBack() }
     val context = LocalContext.current
+    val isOnline by com.jk.mediaplayer.util.rememberIsOnline()
     var extensions by remember {
         mutableStateOf(com.jk.mediaplayer.extensions.MusicExtensionManager.discoverExtensions(context))
     }
+    var updateMap by remember {
+        mutableStateOf<Map<String, com.jk.mediaplayer.extensions.MusicExtensionManager.ExtensionUpdateInfo>>(emptyMap())
+    }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var hasCheckedUpdates by remember { mutableStateOf(false) }
+    var checkNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(extensions, isOnline, checkNonce) {
+        if (extensions.isEmpty() || !isOnline) {
+            isCheckingUpdates = false
+            return@LaunchedEffect
+        }
+        isCheckingUpdates = true
+        val found = mutableMapOf<String, com.jk.mediaplayer.extensions.MusicExtensionManager.ExtensionUpdateInfo>()
+        for (ext in extensions) {
+            val info = com.jk.mediaplayer.extensions.MusicExtensionManager.checkForExtensionUpdate(context, ext)
+            if (info != null) {
+                found[ext.packageName] = info
+            }
+        }
+        updateMap = found
+        hasCheckedUpdates = true
+        isCheckingUpdates = false
+    }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgColor)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = textPrimary)
-            }
-            Spacer(Modifier.width(4.dp))
             Text(
-                text = "Extensions",
-                fontSize = 20.sp,
+                text = "INSTALLED (${extensions.size})",
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = textPrimary,
+                color = MusicRed,
+                letterSpacing = 1.sp,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(
-                onClick = {
-                    extensions = com.jk.mediaplayer.extensions.MusicExtensionManager.discoverExtensions(context)
-                    AppToast.show("Found ${extensions.size} extension(s)")
-                }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = !isCheckingUpdates) {
+                        extensions = com.jk.mediaplayer.extensions.MusicExtensionManager.discoverExtensions(context)
+                        if (isOnline) {
+                            checkNonce++
+                        } else {
+                            AppToast.show("No internet connection to check updates")
+                        }
+                    }
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = textPrimary)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isCheckingUpdates) {
+                        CircularProgressIndicator(
+                            color = MusicRed,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Check updates",
+                            tint = MusicRed,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isCheckingUpdates) "Checking..." else "Check updates",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textPrimary
+                    )
+                }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (extensions.isEmpty()) {
+        if (extensions.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Extension,
+                        contentDescription = null,
+                        tint = MusicRed,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "No Extensions Installed",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = textPrimary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Install a compatible JK Music extension APK to search and play external audio sources inside JK Music.",
+                        fontSize = 13.sp,
+                        color = textSecondary,
+                        lineHeight = 19.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            extensions.forEach { ext ->
+                val availableUpdate = updateMap[ext.packageName]
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = cardBg,
-                    border = BorderStroke(1.dp, cardBorder),
+                    border = BorderStroke(
+                        1.dp,
+                        if (availableUpdate != null) MusicRed.copy(alpha = 0.45f) else cardBorder
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Extension,
-                            contentDescription = null,
-                            tint = MusicRed,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "No Extensions Installed",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textPrimary
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Install a compatible JK Music extension APK to search and play external audio sources inside JK Music.",
-                            fontSize = 13.sp,
-                            color = textSecondary,
-                            lineHeight = 19.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                extensions.forEach { ext ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = cardBg,
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.fillMaxWidth()
+                            .padding(16.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -699,7 +747,11 @@ private fun MusicExtensionsManagerScreen(
                                     )
                                 }
                                 Text(
-                                    text = ext.packageName,
+                                    text = if (hasCheckedUpdates && availableUpdate == null && isOnline) {
+                                        "${ext.packageName} • Up to date"
+                                    } else {
+                                        ext.packageName
+                                    },
                                     fontSize = 11.sp,
                                     color = textSecondary.copy(alpha = 0.75f),
                                     maxLines = 1,
@@ -720,6 +772,73 @@ private fun MusicExtensionsManagerScreen(
                                     uncheckedTrackColor = if (isDark) Color(0xFF2B2D3A) else Color(0xFFD5D9E2)
                                 )
                             )
+                        }
+
+                        if (availableUpdate != null) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 12.dp),
+                                color = cardBorder
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Update available • ${availableUpdate.latestVersion}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MusicRed
+                                    )
+                                    if (availableUpdate.changelog.isNotBlank()) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = availableUpdate.changelog,
+                                            fontSize = 11.5.sp,
+                                            color = textSecondary,
+                                            maxLines = 2,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MusicRed,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            try {
+                                                val intent = android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse(availableUpdate.apkUrl)
+                                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                context.startActivity(intent)
+                                            } catch (_: Exception) {
+                                                AppToast.show("No browser found to open download link")
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = "Download update",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Download",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

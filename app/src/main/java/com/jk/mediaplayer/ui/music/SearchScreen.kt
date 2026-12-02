@@ -192,6 +192,7 @@ fun SearchScreen(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val isOnline by com.jk.mediaplayer.util.rememberIsOnline()
     val searchPrefs = remember(context) { com.jk.mediaplayer.data.PreferencesManager(context) }
     val enabledExtensions = remember(context) {
         com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context)
@@ -212,9 +213,9 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(settledQuery, enabledExtensions) {
+    LaunchedEffect(settledQuery, enabledExtensions, isOnline) {
         val trimmed = settledQuery.trim()
-        if (enabledExtensions.isEmpty() || trimmed.length < 3) {
+        if (enabledExtensions.isEmpty() || trimmed.length < 3 || !isOnline) {
             isSearchingExtensions = false
             extensionSearchOutcomes = emptyList()
             return@LaunchedEffect
@@ -523,7 +524,8 @@ fun SearchScreen(
                 extensionSearchOutcomes.flatMap { it.tracks }
             }
             val totalResults = filteredTracks.size + filteredAlbums.size + filteredArtists.size + filteredFolders.size + allExtensionTracks.size
-            if (totalResults == 0 && !isSearchingExtensions && extensionSearchOutcomes.all { it.error.isNullOrBlank() }) {
+            val showOfflineOnlineNotice = enabledExtensions.isNotEmpty() && !isOnline && (selectedFilter == "Online" || selectedFilter == "All")
+            if (totalResults == 0 && !isSearchingExtensions && !showOfflineOnlineNotice && extensionSearchOutcomes.all { it.error.isNullOrBlank() }) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -551,7 +553,52 @@ fun SearchScreen(
                 ) {
                     // 0. ONLINE EXTENSIONS (shown when installed & enabled)
                     if (enabledExtensions.isNotEmpty() && (selectedFilter == "Online" || selectedFilter == "All")) {
-                        if (isSearchingExtensions && allExtensionTracks.isEmpty()) {
+                        if (!isOnline) {
+                            val hasLocalMatches = filteredTracks.isNotEmpty() ||
+                                filteredAlbums.isNotEmpty() ||
+                                filteredArtists.isNotEmpty() ||
+                                filteredFolders.isNotEmpty()
+                            if (selectedFilter == "Online" || !hasLocalMatches) {
+                                item(key = "ext_offline_notice") {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = pillBg,
+                                        border = BorderStroke(1.dp, pillBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WifiOff,
+                                                contentDescription = null,
+                                                tint = MusicRed,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Network not available",
+                                                    color = textColorPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = "Online songs can't be searched offline. Results will load automatically once internet is back.",
+                                                    color = textColorSecondary,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 17.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (isSearchingExtensions && allExtensionTracks.isEmpty()) {
                             item(key = "ext_loading") {
                                 Row(
                                     modifier = Modifier

@@ -1368,6 +1368,7 @@ fun HomeSectionView(
 
     // Personalized Online Mix from enabled music extensions, blended dynamically into Quick Picks.
     val prefsManager = remember { PreferencesManager(context) }
+    val isOnline by com.jk.mediaplayer.util.rememberIsOnline()
     val hasEnabledExtensions = remember(refreshSeed) {
         com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context).isNotEmpty()
     }
@@ -1378,10 +1379,17 @@ fun HomeSectionView(
         )
     }
 
-    LaunchedEffect(hasEnabledExtensions, refreshSeed) {
+    LaunchedEffect(hasEnabledExtensions, isOnline, refreshSeed) {
         if (!hasEnabledExtensions) {
             onlineMixTracks = emptyList()
             return@LaunchedEffect
+        }
+        if (!isOnline) {
+            return@LaunchedEffect
+        }
+        if (onlineMixTracks.isEmpty()) {
+            val cached = com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedHomeMix(context)
+            if (cached.isNotEmpty()) onlineMixTracks = cached
         }
         val seedIds = prefsManager.getRecentExtensionTrackIds()
         val tasteArtists = (topArtists.map { it.name } + artists.take(6).map { it.name })
@@ -1400,39 +1408,53 @@ fun HomeSectionView(
         }
     }
 
-    // Unified Quick Picks: dynamically interleaves 2 local + 2 online tracks per 4-row page
-    // when an extension is enabled, or falls back cleanly to 100% local / 100% online.
-    val unifiedQuickPickTracks = remember(quickPickTracks, onlineMixTracks, hasEnabledExtensions) {
-        if (!hasEnabledExtensions || onlineMixTracks.isEmpty()) {
+    // Unified Quick Picks:
+    // - Offline or no enabled extension -> 100% local tracks (online tracks hidden cleanly).
+    // - No local tracks -> up to 24 online tracks (6 full pages).
+    // - Both local & online -> genuinely dynamic per-page mix seeded by refreshSeed:
+    //   adapts ratio when local library is small and shuffles slots within each 4-row page
+    //   so online tracks appear organically across any position instead of fixed bottom rows.
+    val unifiedQuickPickTracks = remember(quickPickTracks, onlineMixTracks, hasEnabledExtensions, isOnline, refreshSeed) {
+        if (!hasEnabledExtensions || !isOnline || onlineMixTracks.isEmpty()) {
             quickPickTracks
         } else if (quickPickTracks.isEmpty()) {
-            onlineMixTracks
+            onlineMixTracks.take(24)
         } else {
-            val merged = ArrayList<AudioItem>(24)
+            val rng = kotlin.random.Random(refreshSeed * 1009L + 37L)
             val seenTitles = HashSet<String>()
-            var li = 0
-            var oi = 0
-            while (merged.size < 24 && (li < quickPickTracks.size || oi < onlineMixTracks.size)) {
-                repeat(2) {
-                    while (li < quickPickTracks.size) {
-                        val t = quickPickTracks[li++]
-                        val key = t.title.trim().lowercase()
-                        if (seenTitles.add(key)) {
-                            merged.add(t)
-                            break
-                        }
+            val localPool = ArrayDeque<AudioItem>()
+            for (t in quickPickTracks) {
+                if (seenTitles.add(t.title.trim().lowercase())) localPool.addLast(t)
+            }
+            val onlinePool = ArrayDeque<AudioItem>()
+            for (t in onlineMixTracks) {
+                if (seenTitles.add(t.title.trim().lowercase())) onlinePool.addLast(t)
+            }
+
+            val merged = ArrayList<AudioItem>(24)
+            val fewLocalTracks = localPool.size < 10
+            while (merged.size < 24 && (localPool.isNotEmpty() || onlinePool.isNotEmpty())) {
+                val pageSlots = minOf(4, 24 - merged.size)
+                val targetOnline = when {
+                    localPool.isEmpty() -> pageSlots
+                    onlinePool.isEmpty() -> 0
+                    fewLocalTracks -> rng.nextInt(2, 4).coerceAtMost(pageSlots) // 2 or 3 online per page
+                    else -> rng.nextInt(1, 4).coerceAtMost(pageSlots)           // 1, 2, or 3 online per page
+                }
+                val page = ArrayList<AudioItem>(pageSlots)
+                repeat(targetOnline) {
+                    if (onlinePool.isNotEmpty() && page.size < pageSlots) {
+                        page.add(onlinePool.removeFirst())
                     }
                 }
-                repeat(2) {
-                    while (oi < onlineMixTracks.size) {
-                        val t = onlineMixTracks[oi++]
-                        val key = t.title.trim().lowercase()
-                        if (seenTitles.add(key)) {
-                            merged.add(t)
-                            break
-                        }
-                    }
+                while (page.size < pageSlots && localPool.isNotEmpty()) {
+                    page.add(localPool.removeFirst())
                 }
+                while (page.size < pageSlots && onlinePool.isNotEmpty()) {
+                    page.add(onlinePool.removeFirst())
+                }
+                page.shuffle(rng)
+                merged.addAll(page)
             }
             merged
         }
@@ -1560,7 +1582,7 @@ fun HomeSectionView(
                         )
                     }
                 }
-            } else if (tracks.isEmpty() && !hasEnabledExtensions) {
+            } else if (tracks.isEmpty() && (!hasEnabledExtensions || !isOnline)) {
                 item {
                     MusicEmptyState(
                         title = "No Music Found",
@@ -1620,7 +1642,7 @@ fun HomeSectionView(
                 val quickPickPagerHeight = (quickPickMaxRows * 64 + 2).dp
                 val quickPickFling = PagerDefaults.flingBehavior(
                     state = quickPickPagerState,
-                    pagerSnapDistance = PagerSnapDistance.atMost(quickPickChunks.size.coerceAtLeast(1))
+                    pagerSnapDistance = PagerSnapDistance.atMost(1)
                 )
                 HorizontalPager(
                     state = quickPickPagerState,
@@ -1761,7 +1783,7 @@ fun HomeSectionView(
 
                         val recentAlbumsFling = PagerDefaults.flingBehavior(
                             state = recentlyAddedAlbumsPagerState,
-                            pagerSnapDistance = PagerSnapDistance.atMost(recentlyAddedAlbumsChunks.size.coerceAtLeast(1))
+                            pagerSnapDistance = PagerSnapDistance.atMost(1)
                         )
                         HorizontalPager(
                             state = recentlyAddedAlbumsPagerState,
@@ -1863,7 +1885,7 @@ fun HomeSectionView(
 
                         val topAlbumsFling = PagerDefaults.flingBehavior(
                             state = topAlbumsPagerState,
-                            pagerSnapDistance = PagerSnapDistance.atMost(topAlbumsChunks.size.coerceAtLeast(1))
+                            pagerSnapDistance = PagerSnapDistance.atMost(1)
                         )
                         HorizontalPager(
                             state = topAlbumsPagerState,

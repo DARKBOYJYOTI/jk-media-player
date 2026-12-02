@@ -121,6 +121,7 @@ class AudioPlayerService : Service() {
 
     private var pendingFallbackUrl: String? = null
     private var pendingFallbackHeaders: Map<String, String> = emptyMap()
+    private var consecutiveAutoSkipCount: Int = 0
 
     private val _playlist = MutableStateFlow<List<AudioItem>>(emptyList())
     val playlist: StateFlow<List<AudioItem>> = _playlist.asStateFlow()
@@ -230,6 +231,7 @@ class AudioPlayerService : Service() {
                     playerController?.isBuffering?.value != true &&
                     t > 0L && lastRemoteTime >= 0L && t != lastRemoteTime
                 ) {
+                    consecutiveAutoSkipCount = 0
                     clearLoadingSpinner()
                     updatePlaybackState(true, t, buffering = false)
                 }
@@ -249,6 +251,11 @@ class AudioPlayerService : Service() {
                         playerController?.playMedia(fallback, Uri.parse(fallback), 0L, null, null, fbHeaders)
                     } else {
                         clearLoadingSpinner()
+                        if (_currentTrack.value?.isRemoteTrack == true &&
+                            tryAutoSkipUnplayableTrack("Skipped unavailable online track")
+                        ) {
+                            return@collect
+                        }
                         _playbackError.value = err
                     }
                 }
@@ -478,6 +485,7 @@ class AudioPlayerService : Service() {
 
     fun playTrackList(tracks: List<AudioItem>, startIndex: Int = 0, source: String? = null) {
         if (tracks.isEmpty()) return
+        consecutiveAutoSkipCount = 0
         extensionRelatedJob?.cancel()
         fetchedRelatedSeeds.clear()
         _playlist.value = tracks
@@ -501,6 +509,7 @@ class AudioPlayerService : Service() {
     }
 
     fun playTrack(track: AudioItem) {
+        consecutiveAutoSkipCount = 0
         val list = _playlist.value.toMutableList()
         val index = list.indexOfFirst { it.id == track.id }
         if (index != -1) {
@@ -518,6 +527,7 @@ class AudioPlayerService : Service() {
      * resolve to the exact row the user swiped to instead of the first id match.
      */
     fun playTrackAt(index: Int, track: AudioItem? = null) {
+        consecutiveAutoSkipCount = 0
         val tracks = _playlist.value
         if (index in tracks.indices && (track == null || tracks[index].id == track.id)) {
             currentIndex = index
@@ -587,6 +597,31 @@ class AudioPlayerService : Service() {
         }
     }
 
+    /**
+     * Automatically advances to the next track in the queue when an online track fails to load
+     * or the device is offline. Guards against infinite loops when no playable tracks exist.
+     */
+    private fun tryAutoSkipUnplayableTrack(toastMessage: String): Boolean {
+        val tracks = _playlist.value
+        if (tracks.size <= 1) {
+            consecutiveAutoSkipCount = 0
+            com.jk.mediaplayer.ui.common.AppToast.show(toastMessage)
+            return false
+        }
+        if (consecutiveAutoSkipCount >= tracks.size - 1) {
+            consecutiveAutoSkipCount = 0
+            com.jk.mediaplayer.ui.common.AppToast.show("No playable tracks available right now")
+            return false
+        }
+        consecutiveAutoSkipCount++
+        if (consecutiveAutoSkipCount == 1) {
+            com.jk.mediaplayer.ui.common.AppToast.show(toastMessage)
+        }
+        currentIndex = (currentIndex + 1) % tracks.size
+        playCurrent()
+        return true
+    }
+
     private fun playCurrent() {
         acquireWakeLock()
         val tracks = _playlist.value
@@ -602,6 +637,7 @@ class AudioPlayerService : Service() {
 
         val isExtTrack = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(track.path)
         if (!isExtTrack) {
+            consecutiveAutoSkipCount = 0
             clearLoadingSpinner()
             prefsManager.recordTrackPlayed(track.id)
             prefsManager.savePlaybackSession(track.id, tracks.map { it.id }, currentIndex, _playbackSource.value)
@@ -619,6 +655,14 @@ class AudioPlayerService : Service() {
             // Stop previous track immediately so old audio never keeps playing while resolving.
             playerController?.stop()
             clearLoadingSpinner()
+            if (!com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this)) {
+                if (tryAutoSkipUnplayableTrack("No internet — skipped online track")) {
+                    return
+                }
+                updatePlaybackState(isPlaying = false, buffering = false)
+                showNotification(track, isPlaying = false, artBitmap = currentArtBitmap)
+                return
+            }
             requestLoadingSpinner(delayMs = 500L)
             updatePlaybackState(isPlaying = false, customPosition = 0L, buffering = false)
             updateTrackMetadataAndNotification(track, isPlaying = false)
@@ -631,7 +675,9 @@ class AudioPlayerService : Service() {
                     if (_currentTrack.value?.id != track.id) return@withContext
                     if (resolved == null) {
                         clearLoadingSpinner()
-                        com.jk.mediaplayer.ui.common.AppToast.show("Could not load track from ${track.formatBadge}")
+                        if (tryAutoSkipUnplayableTrack("Could not load online track — skipping to next")) {
+                            return@withContext
+                        }
                         updatePlaybackState(isPlaying = false, buffering = false)
                         showNotification(track, isPlaying = false, artBitmap = currentArtBitmap)
                         return@withContext
@@ -944,6 +990,7 @@ class AudioPlayerService : Service() {
     }
 
     fun playNext() {
+        consecutiveAutoSkipCount = 0
         val tracks = _playlist.value
         if (tracks.isEmpty()) return
         if (tracks.size == 1) {
@@ -978,6 +1025,7 @@ class AudioPlayerService : Service() {
     }
 
     fun playPrevious() {
+        consecutiveAutoSkipCount = 0
         val tracks = _playlist.value
         if (tracks.isEmpty()) return
         // Standard player behavior: past the restart threshold, restart the current track silently
