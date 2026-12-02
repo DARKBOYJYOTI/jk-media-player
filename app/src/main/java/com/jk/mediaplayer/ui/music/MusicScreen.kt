@@ -1494,6 +1494,11 @@ fun HomeSectionView(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = contentBottomPadding)
     ) {
+            // Permanent 0dp top anchor so Compose LazyColumn never re-anchors scroll to Online Mix
+            // when local Quick Picks finishes computing asynchronously after cold start.
+            item(key = "home_top_anchor", contentType = "home_top_anchor") {
+                Spacer(modifier = Modifier.height(0.dp))
+            }
             if (isScanning && tracks.isEmpty()) {
                 item {
                     Box(
