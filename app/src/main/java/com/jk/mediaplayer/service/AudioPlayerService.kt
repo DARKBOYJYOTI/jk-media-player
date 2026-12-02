@@ -1099,15 +1099,18 @@ class AudioPlayerService : Service() {
             likeIcon
         ).build()
 
+        var actions = PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+        // Disable QS seekbar while a remote track is loading/buffering, matching the in-app timebar.
+        if (!(track?.isRemoteTrack == true && buffering)) {
+            actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
+        }
+
         val builder = PlaybackStateCompat.Builder()
-            .setActions(
-                PlaybackStateCompat.ACTION_PLAY or
-                        PlaybackStateCompat.ACTION_PAUSE or
-                        PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                        PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackStateCompat.ACTION_SEEK_TO
-            )
+            .setActions(actions)
             .setState(state, position, if (isPlaying) 1.0f else 0.0f, android.os.SystemClock.elapsedRealtime())
         if (track?.isRemoteTrack != true) {
             builder.addCustomAction(likeCustomAction)
@@ -1138,7 +1141,7 @@ class AudioPlayerService : Service() {
         // Rebuilding the notification on every isPlaying emission called startForeground() and
         // re-read the favourite state on the main thread for nothing. The key covers everything
         // the visible card renders, so identical states skip the whole update.
-        val isFav = prefsManager.isFavorite(track.id)
+        val isFav = !track.isRemoteTrack && prefsManager.isFavorite(track.id)
         val notificationKey = buildString {
             append(track.id).append('|')
             append(track.title).append('|')
@@ -1146,6 +1149,7 @@ class AudioPlayerService : Service() {
             append(track.album).append('|')
             append(isPlaying).append('|')
             append(isFav).append('|')
+            append(track.isRemoteTrack).append('|')
             append(artBitmap?.let { System.identityHashCode(it) } ?: 0)
         }
         if (notificationKey == lastNotificationKey) return
@@ -1204,7 +1208,11 @@ class AudioPlayerService : Service() {
             .addAction(prevAction)
             .addAction(playPauseAction)
             .addAction(nextAction)
-            .addAction(likeAction)
+            .apply {
+                if (!track.isRemoteTrack) {
+                    addAction(likeAction)
+                }
+            }
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setMediaSession(mediaSession?.sessionToken)

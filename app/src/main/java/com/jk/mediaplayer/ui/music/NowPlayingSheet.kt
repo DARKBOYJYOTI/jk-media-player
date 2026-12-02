@@ -1417,6 +1417,7 @@ fun NowPlayingSheet(
                 totalDurationMs = safeTotal,
                 onSeekTo = onSeekTo,
                 isDark = isDark,
+                enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)
@@ -1684,6 +1685,7 @@ fun NowPlayingSheet(
                     totalDurationMs = safeTotal,
                     onSeekTo = onSeekTo,
                     isDark = isDark,
+                    enabled = !isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp)
@@ -2531,12 +2533,22 @@ private fun LeanProgressBar(
     totalDurationMs: Long,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    isDark: Boolean = true
+    isDark: Boolean = true,
+    enabled: Boolean = true
 ) {
     val safeTotal = if (totalDurationMs > 0) totalDurationMs else 1L
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val haptics = LocalHapticFeedback.current
+    val barAlpha by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.35f,
+        animationSpec = tween(durationMillis = 180),
+        label = "seekbar_enabled_alpha"
+    )
+
+    LaunchedEffect(enabled) {
+        if (!enabled) isDragging = false
+    }
 
     // Read the position here (leaf scope) so only the progress bar redraws on player ticks.
     val currentTimeMs = playbackTime()
@@ -2545,38 +2557,49 @@ private fun LeanProgressBar(
     // finer than the eye can resolve on a bar this wide.
     val displayFraction = if (isDragging) dragFraction else rawFraction
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = barAlpha }
+    ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 // Bigger invisible touch target (Material minimum is 48dp) while the bar stays slim
                 .height(36.dp)
-                .pointerInput(safeTotal) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            isDragging = true
-                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        },
-                        onDragEnd = {
-                            isDragging = false
-                            onSeekTo((dragFraction * safeTotal).toLong())
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                        },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                        }
-                    )
-                }
-                .pointerInput(safeTotal) {
-                    detectTapGestures { offset ->
-                        val tapped = (offset.x / size.width).coerceIn(0f, 1f)
-                        onSeekTo((tapped * safeTotal).toLong())
+                .then(
+                    if (enabled) {
+                        Modifier
+                            .pointerInput(safeTotal) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        isDragging = true
+                                        dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    onDragEnd = {
+                                        isDragging = false
+                                        onSeekTo((dragFraction * safeTotal).toLong())
+                                    },
+                                    onDragCancel = {
+                                        isDragging = false
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                                    }
+                                )
+                            }
+                            .pointerInput(safeTotal) {
+                                detectTapGestures { offset ->
+                                    val tapped = (offset.x / size.width).coerceIn(0f, 1f)
+                                    onSeekTo((tapped * safeTotal).toLong())
+                                }
+                            }
+                    } else {
+                        Modifier
                     }
-                },
+                ),
             contentAlignment = Alignment.CenterStart
         ) {
             val widthPx = constraints.maxWidth.toFloat()
