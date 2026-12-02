@@ -34,6 +34,7 @@ import com.jk.mediaplayer.ui.MainActivity
 import com.jk.mediaplayer.ui.common.AppToast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.SupervisorJob
