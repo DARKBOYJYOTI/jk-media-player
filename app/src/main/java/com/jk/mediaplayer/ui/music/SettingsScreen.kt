@@ -987,8 +987,13 @@ private fun PlayPartySettingsPageContent(
     textSecondary: Color
 ) {
     val context = LocalContext.current
+    val isPartyEnabled by com.jk.mediaplayer.party.PlayPartyManager.isFeatureEnabled.collectAsState()
     val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
     val discoveredRooms by com.jk.mediaplayer.party.PlayPartyManager.discoveredRooms.collectAsState()
+
+    LaunchedEffect(Unit) {
+        com.jk.mediaplayer.party.PlayPartyManager.syncFeatureEnabledFromPrefs(context)
+    }
 
     var displayName by remember { mutableStateOf(prefsManager.getPlayPartyName()) }
     var showNameDialog by remember { mutableStateOf(false) }
@@ -1004,8 +1009,8 @@ private fun PlayPartySettingsPageContent(
     var manualPortInput by remember { mutableStateOf("") }
     var manualCodeInput by remember { mutableStateOf("") }
 
-    DisposableEffect(partyState.role) {
-        if (partyState.role == com.jk.mediaplayer.party.PartyRole.NONE) {
+    DisposableEffect(isPartyEnabled, partyState.role) {
+        if (isPartyEnabled && partyState.role == com.jk.mediaplayer.party.PartyRole.NONE) {
             com.jk.mediaplayer.party.PlayPartyManager.startRoomDiscovery(context)
         }
         onDispose {
@@ -1029,6 +1034,20 @@ private fun PlayPartySettingsPageContent(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. Enable / Disable Play Party Switch (auto-turns off when app closes from Recents)
+        SettingsGroup(cardBg, cardBorder) {
+            SettingsToggleRow(
+                title = "Enable Play Party",
+                subtitle = "Turns off automatically when you close the app",
+                checked = isPartyEnabled,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                isDark = isDark
+            ) { enabled ->
+                com.jk.mediaplayer.party.PlayPartyManager.setFeatureEnabled(context, enabled)
+            }
+        }
+
         // 1. User Display Name Card
         Surface(
             shape = RoundedCornerShape(18.dp),

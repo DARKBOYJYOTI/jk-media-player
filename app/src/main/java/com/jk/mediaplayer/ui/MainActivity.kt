@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
         if (forwardToVideoPlayerIfBackgroundRunning(intent)) return
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         prefsManager = PreferencesManager(this)
+        com.jk.mediaplayer.party.PlayPartyManager.syncFeatureEnabledFromPrefs(this)
 
         enableEdgeToEdge(
             statusBarStyle = androidx.activity.SystemBarStyle.auto(
@@ -616,6 +617,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isFinishing) {
+            com.jk.mediaplayer.party.PlayPartyManager.setFeatureEnabled(this, false)
+        }
         if (isServiceBound) {
             unbindService(serviceConnection)
             isServiceBound = false
@@ -1417,13 +1421,13 @@ fun MusicAppRoot(
                     title = { Text("Guest Missing Extension", fontWeight = FontWeight.Bold) },
                     text = {
                         Text(
-                            "${alert.guestName} doesn't have the music extension installed. Online songs won't play on their device unless they install it (local songs will still play).",
+                            "${alert.guestName} doesn't have the music extension installed. Play anyway? (Local songs will play normally; online songs will be skipped on their device.)",
                             fontSize = 14.sp
                         )
                     },
                     confirmButton = {
                         TextButton(onClick = { com.jk.mediaplayer.party.PlayPartyManager.dismissMissingExtensionAlert() }) {
-                            Text("OK", color = MusicRed, fontWeight = FontWeight.Bold)
+                            Text("Play Anyway", color = MusicRed, fontWeight = FontWeight.Bold)
                         }
                     },
                     dismissButton = {

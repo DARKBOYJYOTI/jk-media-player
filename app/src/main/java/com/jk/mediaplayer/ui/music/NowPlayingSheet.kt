@@ -730,12 +730,13 @@ fun NowPlayingSheet(
                                 shareTrack(context, track)
                             }
                         )
-                        val partyRole = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.role
-                        if (partyRole != com.jk.mediaplayer.party.PartyRole.GUEST) {
+                        val isPartyEnabled by com.jk.mediaplayer.party.PlayPartyManager.isFeatureEnabled.collectAsState()
+                        val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
+                        if (isPartyEnabled && partyState.role != com.jk.mediaplayer.party.PartyRole.GUEST) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        if (partyRole == com.jk.mediaplayer.party.PartyRole.HOST) "Play in Party" else "Start Play Party",
+                                        if (partyState.role == com.jk.mediaplayer.party.PartyRole.HOST) "Play in Party" else "Start Play Party",
                                         color = playerTextColorPrimary
                                     )
                                 },

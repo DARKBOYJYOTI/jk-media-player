@@ -1,14 +1,17 @@
 package com.jk.mediaplayer.party
 
 import android.content.Context
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.jk.mediaplayer.data.PreferencesManager
 import com.jk.mediaplayer.extensions.MusicExtensionManager
 import com.jk.mediaplayer.model.AudioItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,24 +23,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URL
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
@@ -76,31 +84,54 @@ data class PartyStateSnapshot(
     val statusMessage: String = ""
 )
 
-data class RemotePartyState(
+data class PartyVolumeState(
+    val systemVolumePercent: Int,
+    val vlcVolume: Int
+)
+
+data class RemotePartyPrepare(
+    val prepareId: String,
     val track: AudioItem,
+    val positionMs: Long,
+    val autoPlay: Boolean,
+    val isExtensionTrack: Boolean,
+    val volume: PartyVolumeState?
+)
+
+data class RemotePartyPlayAt(
+    val prepareId: String,
+    val positionMs: Long,
+    val startAtServerMs: Long,
+    val estimatedOffsetMs: Long
+)
+
+data class RemotePartyControl(
     val isPlaying: Boolean,
     val positionMs: Long,
     val serverTimeMs: Long,
     val estimatedOffsetMs: Long,
-    val isExtensionTrack: Boolean
+    val trackId: Long
 )
 
 /**
- * Local Wi-Fi & Mobile Hotspot Play Party engine.
- *
- * Uses a single dynamic TCP [ServerSocket] for both:
- * - `PARTY\n` bidirectional newline-delimited JSON control + clock sync (`PING`/`PONG`)
- * - `GET /track/<id>` (HTTP 200/206 Range streaming for local MP3/FLAC) & `GET /art/<id>`
- *
- * Discovery runs via dual UDP broadcast (works reliably on Android Hotspots) + Android NSD (`_jkparty._tcp`).
+ * Local Wi-Fi & Mobile Hotspot Play Party engine with:
+ * - Enable/Disable feature switch (auto-disabled when app closes from Recents)
+ * - 2-phase Pre-Cache & Ready-Barrier (`PREPARE` -> `READY` -> scheduled `PLAY_AT`)
+ * - Continuous clock-offset (`PING`/`PONG`) + live drift correction (`SYNC_TICK`)
+ * - Host-to-Guest Volume & Seek synchronization
  */
 object PlayPartyManager {
 
     private const val DISCOVERY_PORT = 45891
     private const val NSD_TYPE = "_jkparty._tcp."
     private const val ROOM_STALE_MS = 6_000L
+    private const val READY_BARRIER_TIMEOUT_MS = 3_200L
+    private const val SCHEDULED_START_LEAD_MS = 380L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _isFeatureEnabled = MutableStateFlow(false)
+    val isFeatureEnabled: StateFlow<Boolean> = _isFeatureEnabled.asStateFlow()
 
     private val _partyState = MutableStateFlow(PartyStateSnapshot())
     val partyState: StateFlow<PartyStateSnapshot> = _partyState.asStateFlow()
@@ -114,14 +145,6 @@ object PlayPartyManager {
     private val _pendingStartTrack = MutableStateFlow<AudioItem?>(null)
     val pendingStartTrack: StateFlow<AudioItem?> = _pendingStartTrack.asStateFlow()
 
-    fun requestStartWithTrack(track: AudioItem) {
-        _pendingStartTrack.value = track
-    }
-
-    fun clearPendingStartTrack() {
-        _pendingStartTrack.value = null
-    }
-
     private var appContext: Context? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -129,12 +152,19 @@ object PlayPartyManager {
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
     private var beaconJob: Job? = null
+    private var syncTickJob: Job? = null
     private var nsdRegListener: NsdManager.RegistrationListener? = null
     private val hostRoomId: String = UUID.randomUUID().toString().take(8)
     private val guestsMap = ConcurrentHashMap<String, GuestConnection>()
     private val hostedTrackMap = ConcurrentHashMap<Long, AudioItem>()
-    @Volatile private var lastHostStateJson: JSONObject? = null
+    @Volatile private var lastHostPrepareJson: JSONObject? = null
     private var hostStateProvider: (() -> Triple<AudioItem?, Boolean, Long>)? = null
+    private var hostVolumeProvider: (() -> PartyVolumeState)? = null
+
+    // Ready-barrier tracking on Host
+    @Volatile private var activePrepareId: String = ""
+    private val readyGuestsForActivePrepare = Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var activePrepareDeferred: CompletableDeferred<Unit>? = null
 
     // Guest runtime
     private var guestSocket: Socket? = null
@@ -142,7 +172,10 @@ object PlayPartyManager {
     private var guestReadJob: Job? = null
     private var guestPingJob: Job? = null
     @Volatile private var guestClockOffsetMs: Long = 0L
-    private var onRemoteState: ((RemotePartyState) -> Unit)? = null
+    private var onRemotePrepare: ((RemotePartyPrepare) -> Unit)? = null
+    private var onRemotePlayAt: ((RemotePartyPlayAt) -> Unit)? = null
+    private var onRemoteControl: ((RemotePartyControl) -> Unit)? = null
+    private var onRemoteVolume: ((PartyVolumeState) -> Unit)? = null
     private var onGuestEnded: ((String) -> Unit)? = null
 
     // Discovery runtime
@@ -159,15 +192,49 @@ object PlayPartyManager {
         val writer: BufferedWriter
     )
 
+    fun syncFeatureEnabledFromPrefs(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        _isFeatureEnabled.value = PreferencesManager(ctx).isPlayPartyEnabled()
+    }
+
+    fun setFeatureEnabled(context: Context, enabled: Boolean) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        PreferencesManager(ctx).setPlayPartyEnabled(enabled)
+        _isFeatureEnabled.value = enabled
+        if (!enabled) {
+            stopPartyInternal(notifyGuests = true)
+            clearPartyCache(ctx)
+        }
+    }
+
+    fun requestStartWithTrack(track: AudioItem) {
+        _pendingStartTrack.value = track
+    }
+
+    fun clearPendingStartTrack() {
+        _pendingStartTrack.value = null
+    }
+
     fun attachServiceCallbacks(
         context: Context,
         hostProvider: () -> Triple<AudioItem?, Boolean, Long>,
-        onApplyRemoteState: (RemotePartyState) -> Unit,
+        volumeProvider: () -> PartyVolumeState,
+        onPrepare: (RemotePartyPrepare) -> Unit,
+        onPlayAt: (RemotePartyPlayAt) -> Unit,
+        onControl: (RemotePartyControl) -> Unit,
+        onVolume: (PartyVolumeState) -> Unit,
         onPartyClosedForGuest: (String) -> Unit
     ) {
         appContext = context.applicationContext
+        _isFeatureEnabled.value = PreferencesManager(context.applicationContext).isPlayPartyEnabled()
         hostStateProvider = hostProvider
-        onRemoteState = onApplyRemoteState
+        hostVolumeProvider = volumeProvider
+        onRemotePrepare = onPrepare
+        onRemotePlayAt = onPlayAt
+        onRemoteControl = onControl
+        onRemoteVolume = onVolume
         onGuestEnded = onPartyClosedForGuest
     }
 
@@ -183,6 +250,7 @@ object PlayPartyManager {
                 conn.socket.close()
             } catch (_: Exception) {}
             updateHostGuestSnapshot()
+            checkReadyBarrierSatisfied()
         }
         if (_missingExtensionAlert.value?.guestId == guestId) {
             _missingExtensionAlert.value = null
@@ -192,6 +260,9 @@ object PlayPartyManager {
     fun startHosting(context: Context, hostName: String): Boolean {
         val ctx = context.applicationContext
         appContext = ctx
+        if (!_isFeatureEnabled.value) {
+            setFeatureEnabled(ctx, true)
+        }
         stopPartyInternal(notifyGuests = true)
 
         val cleanName = hostName.trim().ifBlank { "Host" }
@@ -216,12 +287,8 @@ object PlayPartyManager {
 
             acceptJob = scope.launch { runAcceptLoop(srv) }
             beaconJob = scope.launch { runHostBeaconLoop(cleanName, port) }
+            syncTickJob = scope.launch { runHostSyncTickLoop() }
             registerNsdService(ctx, cleanName, port)
-
-            // Snapshot current track immediately if one is already loaded
-            hostStateProvider?.invoke()?.let { (trk, playing, pos) ->
-                if (trk != null) broadcastHostState(trk, playing, pos)
-            }
             true
         } catch (_: Exception) {
             stopPartyInternal(notifyGuests = false)
@@ -229,12 +296,98 @@ object PlayPartyManager {
         }
     }
 
-    fun broadcastHostState(track: AudioItem, isPlaying: Boolean, positionMs: Long) {
-        if (_partyState.value.role != PartyRole.HOST) return
+    fun hasConnectedGuests(): Boolean {
+        return _partyState.value.role == PartyRole.HOST && guestsMap.isNotEmpty()
+    }
+
+    /**
+     * 2-phase synchronized track start:
+     * 1. Broadcasts `PREPARE` so all connected guests pre-cache/resolve the track.
+     * 2. Waits up to [READY_BARRIER_TIMEOUT_MS] for guests to reply `READY` (or returns immediately if 0 guests).
+     * 3. Picks a synchronized future timestamp `startAtServerMs` and broadcasts `PLAY_AT`.
+     * Returns the `startAtServerMs` wall-clock time the Host should start playback at.
+     */
+    suspend fun prepareAndAwaitBarrier(
+        track: AudioItem,
+        positionMs: Long,
+        autoPlay: Boolean
+    ): Long {
+        if (_partyState.value.role != PartyRole.HOST) return 0L
         hostedTrackMap[track.id] = track
 
-        val json = JSONObject().apply {
-            put("type", "state")
+        val prepareId = UUID.randomUUID().toString().take(8)
+        activePrepareId = prepareId
+        readyGuestsForActivePrepare.clear()
+        val deferred = CompletableDeferred<Unit>()
+        activePrepareDeferred = deferred
+
+        val vol = hostVolumeProvider?.invoke()
+        val json = buildPrepareJson(prepareId, track, positionMs, autoPlay, vol)
+        lastHostPrepareJson = json
+
+        if (guestsMap.isEmpty()) {
+            activePrepareDeferred = null
+            return System.currentTimeMillis()
+        }
+
+        withContext(Dispatchers.IO) {
+            broadcastJsonToGuests(json)
+            withTimeoutOrNull(READY_BARRIER_TIMEOUT_MS) {
+                deferred.await()
+            }
+        }
+        activePrepareDeferred = null
+
+        val startAt = System.currentTimeMillis() + SCHEDULED_START_LEAD_MS
+        if (autoPlay) {
+            val playAtMsg = JSONObject()
+                .put("type", "play_at")
+                .put("prepareId", prepareId)
+                .put("positionMs", positionMs.coerceAtLeast(0L))
+                .put("startAtServerMs", startAt)
+            scope.launch { broadcastJsonToGuests(playAtMsg) }
+        }
+        return startAt
+    }
+
+    fun broadcastHostControl(trackId: Long, isPlaying: Boolean, positionMs: Long) {
+        if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty()) return
+        val json = JSONObject()
+            .put("type", "control")
+            .put("id", trackId)
+            .put("isPlaying", isPlaying)
+            .put("positionMs", positionMs.coerceAtLeast(0L))
+            .put("serverTimeMs", System.currentTimeMillis())
+        scope.launch { broadcastJsonToGuests(json) }
+    }
+
+    fun broadcastHostVolume(volume: PartyVolumeState) {
+        if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty()) return
+        val json = JSONObject()
+            .put("type", "volume")
+            .put("sysVolPct", volume.systemVolumePercent.coerceIn(0, 100))
+            .put("vlcVol", volume.vlcVolume.coerceIn(0, 200))
+        scope.launch { broadcastJsonToGuests(json) }
+    }
+
+    fun notifyGuestReady(prepareId: String) {
+        if (_partyState.value.role != PartyRole.GUEST) return
+        val writer = guestWriter ?: return
+        scope.launch {
+            sendJsonLine(writer, JSONObject().put("type", "ready").put("prepareId", prepareId))
+        }
+    }
+
+    private fun buildPrepareJson(
+        prepareId: String,
+        track: AudioItem,
+        positionMs: Long,
+        autoPlay: Boolean,
+        vol: PartyVolumeState?
+    ): JSONObject {
+        return JSONObject().apply {
+            put("type", "prepare")
+            put("prepareId", prepareId)
             put("id", track.id)
             put("title", track.title)
             put("artist", track.artist)
@@ -244,20 +397,35 @@ object PlayPartyManager {
             put("extPath", if (MusicExtensionManager.isExtensionPath(track.path)) track.path else "")
             put("artUrl", track.onlineArtUrl ?: "")
             put("formatBadge", track.formatBadge)
-            put("isPlaying", isPlaying)
             put("positionMs", positionMs.coerceAtLeast(0L))
-            put("serverTimeMs", System.currentTimeMillis())
-        }
-        lastHostStateJson = json
-
-        scope.launch {
-            for ((id, guest) in guestsMap) {
-                if (!sendJsonLine(guest.writer, json)) {
-                    guestsMap.remove(id)
-                    try { guest.socket.close() } catch (_: Exception) {}
-                }
+            put("autoPlay", autoPlay)
+            if (vol != null) {
+                put("sysVolPct", vol.systemVolumePercent.coerceIn(0, 100))
+                put("vlcVol", vol.vlcVolume.coerceIn(0, 200))
             }
+        }
+    }
+
+    private fun broadcastJsonToGuests(json: JSONObject) {
+        var removedAny = false
+        for ((id, guest) in guestsMap) {
+            if (!sendJsonLine(guest.writer, json)) {
+                guestsMap.remove(id)
+                removedAny = true
+                try { guest.socket.close() } catch (_: Exception) {}
+            }
+        }
+        if (removedAny) {
             updateHostGuestSnapshot()
+            checkReadyBarrierSatisfied()
+        }
+    }
+
+    private fun checkReadyBarrierSatisfied() {
+        val def = activePrepareDeferred ?: return
+        val connectedIds = guestsMap.keys
+        if (connectedIds.isEmpty() || readyGuestsForActivePrepare.containsAll(connectedIds)) {
+            def.complete(Unit)
         }
     }
 
@@ -271,6 +439,9 @@ object PlayPartyManager {
     ) {
         val ctx = context.applicationContext
         appContext = ctx
+        if (!_isFeatureEnabled.value) {
+            setFeatureEnabled(ctx, true)
+        }
         stopPartyInternal(notifyGuests = true)
 
         val cleanName = guestName.trim().ifBlank { "Guest" }
@@ -336,14 +507,20 @@ object PlayPartyManager {
 
     fun stopParty() {
         stopPartyInternal(notifyGuests = true)
+        appContext?.let { clearPartyCache(it) }
     }
 
     private fun stopPartyInternal(notifyGuests: Boolean) {
         val prevRole = _partyState.value.role
         acceptJob?.cancel(); acceptJob = null
         beaconJob?.cancel(); beaconJob = null
+        syncTickJob?.cancel(); syncTickJob = null
         guestPingJob?.cancel(); guestPingJob = null
         guestReadJob?.cancel(); guestReadJob = null
+
+        activePrepareDeferred?.cancel()
+        activePrepareDeferred = null
+        readyGuestsForActivePrepare.clear()
 
         appContext?.let { unregisterNsdService(it) }
 
@@ -360,7 +537,7 @@ object PlayPartyManager {
         }
         guestsMap.clear()
         hostedTrackMap.clear()
-        lastHostStateJson = null
+        lastHostPrepareJson = null
 
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
@@ -373,6 +550,81 @@ object PlayPartyManager {
         releaseWifiLock()
         _missingExtensionAlert.value = null
         _partyState.value = PartyStateSnapshot()
+    }
+
+    /**
+     * Downloads and caches a Host's local audio track onto the Guest's cache directory
+     * so LibVLC plays from local storage with 0ms LAN jitter and instant seek accuracy.
+     */
+    suspend fun cachePartyAudioFile(context: Context, trackId: Long, httpUrl: String): String? = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.cacheDir, "party_cache")
+        if (!cacheDir.exists()) cacheDir.mkdirs()
+        val target = File(cacheDir, "track_$trackId.audio")
+        if (target.exists() && target.length() > 1024L) {
+            return@withContext target.absolutePath
+        }
+        // Keep party cache small (remove older tracks except current)
+        try {
+            cacheDir.listFiles()?.forEach { old ->
+                if (old.name != target.name) old.delete()
+            }
+        } catch (_: Exception) {}
+
+        val temp = File(cacheDir, "track_$trackId.tmp")
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(httpUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 10_000
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            conn.inputStream.use { input ->
+                FileOutputStream(temp).use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        out.write(buf, 0, r)
+                    }
+                }
+            }
+            if (temp.exists() && temp.length() > 0L) {
+                if (target.exists()) target.delete()
+                temp.renameTo(target)
+                target.absolutePath
+            } else null
+        } catch (_: Exception) {
+            try { temp.delete() } catch (_: Exception) {}
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    fun clearPartyCache(context: Context) {
+        try {
+            File(context.cacheDir, "party_cache").deleteRecursively()
+        } catch (_: Exception) {}
+    }
+
+    fun readSystemVolumePercent(context: Context): Int {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 50
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            ((cur * 100f) / max).toInt().coerceIn(0, 100)
+        } catch (_: Exception) {
+            50
+        }
+    }
+
+    fun applySystemVolumePercent(context: Context, percent: Int) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = kotlin.math.round((percent.coerceIn(0, 100) / 100f) * max).toInt().coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        } catch (_: Exception) {}
     }
 
     fun startRoomDiscovery(context: Context) {
@@ -417,7 +669,6 @@ object PlayPartyManager {
                             }
                         }
                     } catch (_: Exception) {
-                        // Socket timeout or malformed packet — prune stale rooms below
                     }
                     pruneAndEmitRooms()
                 }
@@ -472,6 +723,22 @@ object PlayPartyManager {
         } catch (_: Exception) {
         } finally {
             try { udp?.close() } catch (_: Exception) {}
+        }
+    }
+
+    private suspend fun runHostSyncTickLoop() {
+        while (scope.isActive && _partyState.value.role == PartyRole.HOST) {
+            delay(2_500L)
+            if (guestsMap.isEmpty()) continue
+            val live = withContext(Dispatchers.Main) { hostStateProvider?.invoke() } ?: continue
+            val track = live.first ?: continue
+            val tick = JSONObject()
+                .put("type", "control")
+                .put("id", track.id)
+                .put("isPlaying", live.second)
+                .put("positionMs", live.third.coerceAtLeast(0L))
+                .put("serverTimeMs", System.currentTimeMillis())
+            broadcastJsonToGuests(tick)
         }
     }
 
@@ -539,12 +806,42 @@ object PlayPartyManager {
                     .put("hostName", _partyState.value.hostName)
             )
 
-            // Sync current playback state immediately
+            // Sync current playback + volume immediately to the newly joined guest
             val live = hostStateProvider?.invoke()
+            val vol = hostVolumeProvider?.invoke()
             if (live?.first != null) {
-                broadcastHostState(live.first!!, live.second, live.third)
+                val track = live.first!!
+                hostedTrackMap[track.id] = track
+                val prep = buildPrepareJson(
+                    prepareId = "join_${UUID.randomUUID().toString().take(6)}",
+                    track = track,
+                    positionMs = live.third,
+                    autoPlay = live.second,
+                    vol = vol
+                )
+                sendJsonLine(writer, prep)
+                if (live.second) {
+                    sendJsonLine(
+                        writer,
+                        JSONObject()
+                            .put("type", "control")
+                            .put("id", track.id)
+                            .put("isPlaying", true)
+                            .put("positionMs", live.third.coerceAtLeast(0L))
+                            .put("serverTimeMs", System.currentTimeMillis())
+                    )
+                }
             } else {
-                lastHostStateJson?.let { sendJsonLine(writer, it) }
+                lastHostPrepareJson?.let { sendJsonLine(writer, it) }
+                if (vol != null) {
+                    sendJsonLine(
+                        writer,
+                        JSONObject()
+                            .put("type", "volume")
+                            .put("sysVolPct", vol.systemVolumePercent)
+                            .put("vlcVol", vol.vlcVolume)
+                    )
+                }
             }
 
             if (!hasExt) {
@@ -554,17 +851,26 @@ object PlayPartyManager {
             while (true) {
                 val line = reader.readLine() ?: break
                 val msg = try { JSONObject(line) } catch (_: Exception) { continue }
-                if (msg.optString("type") == "ping") {
-                    val t2 = System.currentTimeMillis()
-                    val t1 = msg.optLong("t1", 0L)
-                    sendJsonLine(
-                        writer,
-                        JSONObject()
-                            .put("type", "pong")
-                            .put("t1", t1)
-                            .put("t2", t2)
-                            .put("t3", System.currentTimeMillis())
-                    )
+                when (msg.optString("type")) {
+                    "ping" -> {
+                        val t2 = System.currentTimeMillis()
+                        val t1 = msg.optLong("t1", 0L)
+                        sendJsonLine(
+                            writer,
+                            JSONObject()
+                                .put("type", "pong")
+                                .put("t1", t1)
+                                .put("t2", t2)
+                                .put("t3", System.currentTimeMillis())
+                        )
+                    }
+                    "ready" -> {
+                        val prepId = msg.optString("prepareId")
+                        if (prepId.isNotBlank() && prepId == activePrepareId) {
+                            readyGuestsForActivePrepare.add(id)
+                            checkReadyBarrierSatisfied()
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -572,6 +878,7 @@ object PlayPartyManager {
             if (guestId != null) {
                 guestsMap.remove(guestId)
                 updateHostGuestSnapshot()
+                checkReadyBarrierSatisfied()
             }
             try { socket.close() } catch (_: Exception) {}
         }
@@ -655,7 +962,6 @@ object PlayPartyManager {
             return
         }
 
-        // Fallback via ContentResolver if direct File access is unavailable under scoped storage
         val ctx = appContext ?: run { writeHttpError(out, 404, "Unavailable"); return }
         val bytes = try {
             ctx.contentResolver.openInputStream(track.uri)?.use { it.readBytes() }
@@ -714,7 +1020,8 @@ object PlayPartyManager {
                             guestClockOffsetMs = ((t2 - t1) + (t3 - t4)) / 2L
                         }
                     }
-                    "state" -> {
+                    "prepare" -> {
+                        val prepareId = msg.optString("prepareId")
                         val trackId = msg.optLong("id", 0L)
                         val title = msg.optString("title", "Unknown Track")
                         val artist = msg.optString("artist", "Unknown Artist")
@@ -724,9 +1031,11 @@ object PlayPartyManager {
                         val extPath = msg.optString("extPath", "")
                         val remoteArtUrl = msg.optString("artUrl", "").takeIf { it.isNotBlank() }
                         val formatBadge = msg.optString("formatBadge", "Play Party")
-                        val isPlaying = msg.optBoolean("isPlaying", false)
                         val positionMs = msg.optLong("positionMs", 0L)
-                        val serverTimeMs = msg.optLong("serverTimeMs", System.currentTimeMillis())
+                        val autoPlay = msg.optBoolean("autoPlay", true)
+                        val vol = if (msg.has("sysVolPct") && msg.has("vlcVol")) {
+                            PartyVolumeState(msg.optInt("sysVolPct", 50), msg.optInt("vlcVol", 100))
+                        } else null
 
                         val trackPath = if (isExt && extPath.isNotBlank()) {
                             extPath
@@ -751,16 +1060,48 @@ object PlayPartyManager {
                             folderPath = "",
                             formatBadge = formatBadge
                         )
-                        val state = RemotePartyState(
+                        val prep = RemotePartyPrepare(
+                            prepareId = prepareId,
                             track = item,
-                            isPlaying = isPlaying,
                             positionMs = positionMs,
-                            serverTimeMs = serverTimeMs,
-                            estimatedOffsetMs = guestClockOffsetMs,
-                            isExtensionTrack = isExt
+                            autoPlay = autoPlay,
+                            isExtensionTrack = isExt,
+                            volume = vol
                         )
                         withContext(Dispatchers.Main) {
-                            onRemoteState?.invoke(state)
+                            onRemotePrepare?.invoke(prep)
+                        }
+                    }
+                    "play_at" -> {
+                        val playAt = RemotePartyPlayAt(
+                            prepareId = msg.optString("prepareId"),
+                            positionMs = msg.optLong("positionMs", 0L),
+                            startAtServerMs = msg.optLong("startAtServerMs", System.currentTimeMillis()),
+                            estimatedOffsetMs = guestClockOffsetMs
+                        )
+                        withContext(Dispatchers.Main) {
+                            onRemotePlayAt?.invoke(playAt)
+                        }
+                    }
+                    "control" -> {
+                        val ctrl = RemotePartyControl(
+                            trackId = msg.optLong("id", 0L),
+                            isPlaying = msg.optBoolean("isPlaying", false),
+                            positionMs = msg.optLong("positionMs", 0L),
+                            serverTimeMs = msg.optLong("serverTimeMs", System.currentTimeMillis()),
+                            estimatedOffsetMs = guestClockOffsetMs
+                        )
+                        withContext(Dispatchers.Main) {
+                            onRemoteControl?.invoke(ctrl)
+                        }
+                    }
+                    "volume" -> {
+                        val vol = PartyVolumeState(
+                            systemVolumePercent = msg.optInt("sysVolPct", 50),
+                            vlcVolume = msg.optInt("vlcVol", 100)
+                        )
+                        withContext(Dispatchers.Main) {
+                            onRemoteVolume?.invoke(vol)
                         }
                     }
                     "ended" -> {
@@ -773,6 +1114,7 @@ object PlayPartyManager {
         } finally {
             if (_partyState.value.role == PartyRole.GUEST) {
                 stopPartyInternal(notifyGuests = false)
+                appContext?.let { clearPartyCache(it) }
                 withContext(Dispatchers.Main) {
                     onGuestEnded?.invoke(disconnectReason)
                 }

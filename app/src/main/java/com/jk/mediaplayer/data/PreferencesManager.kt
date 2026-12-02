@@ -1158,6 +1158,14 @@ fun clearMetadataCache() {
         prefs.edit().putString("play_party_display_name", name.trim()).apply()
     }
 
+    fun isPlayPartyEnabled(): Boolean {
+        return prefs.getBoolean("play_party_enabled", false)
+    }
+
+    fun setPlayPartyEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("play_party_enabled", enabled).apply()
+    }
+
 }
 
 data class PlaybackSession(
