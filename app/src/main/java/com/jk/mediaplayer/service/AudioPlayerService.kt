@@ -128,8 +128,6 @@ class AudioPlayerService : Service() {
     @Volatile private var activeGuestPrepareId: String = ""
     @Volatile private var activeGuestTrackId: Long = 0L
     @Volatile private var lastGuestSyncSeekMs: Long = 0L
-    @Volatile private var guestSeekBiasMs: Long = 60L
-    @Volatile private var guestPendingBiasVerify: Boolean = false
     private data class PreparedGuestMedia(
         val prepareId: String,
         val path: String,
@@ -791,8 +789,7 @@ class AudioPlayerService : Service() {
                                     null,
                                     null,
                                     headers,
-                                    audioOnly = true,
-                                    lowLatencySync = true
+                                    audioOnly = true
                                 )
                             }
                         }
@@ -830,8 +827,7 @@ class AudioPlayerService : Service() {
                     playerController?.playMedia(
                         track.path,
                         track.uri,
-                        audioOnly = true,
-                        lowLatencySync = true
+                        audioOnly = true
                     )
                     updateTrackMetadataAndNotification(track, isPlaying = true)
                 }
@@ -1093,7 +1089,6 @@ class AudioPlayerService : Service() {
         activeGuestTrackId = prep.track.id
         preparedGuestMedia = null
         lastGuestSyncSeekMs = System.currentTimeMillis()
-        guestPendingBiasVerify = false
         prep.volume?.let { handleGuestVolume(it) }
 
         val hostLabel = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.hostName
@@ -1179,8 +1174,7 @@ class AudioPlayerService : Service() {
                         null,
                         null,
                         media.headers,
-                        audioOnly = true,
-                        lowLatencySync = true
+                        audioOnly = true
                     )
                 }
             } else {
@@ -1207,8 +1201,7 @@ class AudioPlayerService : Service() {
                 null,
                 null,
                 media.headers,
-                audioOnly = true,
-                lowLatencySync = true
+                audioOnly = true
             )
         }
     }
@@ -1227,7 +1220,7 @@ class AudioPlayerService : Service() {
         } else if (!ctrl.isPlaying && currentlyPlaying) {
             playerController?.pause()
             val curPos = playerController?.exactPositionMs() ?: 0L
-            if (kotlin.math.abs(curPos - targetPos) > 120L) {
+            if (kotlin.math.abs(curPos - targetPos) > 150L) {
                 playerController?.seekTo(targetPos)
             }
             return
@@ -1237,31 +1230,15 @@ class AudioPlayerService : Service() {
         val now = System.currentTimeMillis()
         if (ctrl.forceSeek) {
             lastGuestSyncSeekMs = now
-            guestPendingBiasVerify = true
-            playerController?.seekTo((targetPos + guestSeekBiasMs).coerceAtLeast(0L))
+            playerController?.seekTo(targetPos)
             return
         }
 
-        // Wait until the previous start/seek has finished buffering before measuring drift.
-        if ((now - lastGuestSyncSeekMs) < 1_600L) return
-
         val curPos = playerController?.exactPositionMs() ?: 0L
-        val drift = targetPos - curPos
-        val absDrift = kotlin.math.abs(drift)
-
-        // Closed-loop self-calibration: after a seek settles, use the measured residual drift
-        // to learn this device's exact seek bias (prevents both under- and over-shooting).
-        if (guestPendingBiasVerify) {
-            guestPendingBiasVerify = false
-            if (absDrift in 40L..600L) {
-                guestSeekBiasMs = (guestSeekBiasMs + (drift * 3L) / 4L).coerceIn(0L, 350L)
-            }
-        }
-
-        if (absDrift > 160L) {
+        val absDrift = kotlin.math.abs(targetPos - curPos)
+        if (absDrift > 180L && (now - lastGuestSyncSeekMs) >= 2_000L) {
             lastGuestSyncSeekMs = now
-            guestPendingBiasVerify = true
-            playerController?.seekTo((targetPos + guestSeekBiasMs).coerceAtLeast(0L))
+            playerController?.seekTo(targetPos)
         }
     }
 

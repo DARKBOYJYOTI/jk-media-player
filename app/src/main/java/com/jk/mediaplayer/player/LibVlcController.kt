@@ -776,14 +776,9 @@ class LibVlcController(
                 ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".alac", ".dsd"
             ).any { path.endsWith(it, true) }
             if (isOnlineStream) {
-                // Play Party uses 600ms buffering for fast multi-device lock while keeping VLC's
-                // native audio clock sync intact; solo audio uses 1500ms; HD video uses 5000ms.
-                val netCacheMs = when {
-                    lowLatencySync -> 600
-                    audioOnly -> 1500
-                    else -> 5000
-                }
-                media.addOption(":network-caching=$netCacheMs")
+                // Symmetric audio caching (1200ms) across Host & Guest ensures identical
+                // speaker-to-clock pipeline delay; HD online videos keep 5000ms.
+                media.addOption(":network-caching=${if (audioOnly) 1200 else 5000}")
                 media.addOption(":http-reconnect")
                 httpHeaders["User-Agent"]?.let { media.addOption(":http-user-agent=$it") }
                 httpHeaders["Referer"]?.let { media.addOption(":http-referrer=$it") }
@@ -799,12 +794,12 @@ class LibVlcController(
                 if (isLocalAudioFile) {
                     media.addOption(":no-video")
                 }
-                // Play Party uses 350ms local file caching for fast start/seek lock without
-                // starving AudioTrack; solo music keeps 1200ms for smooth Ogg/Opus pages.
+                // Keep caching 100% symmetric between solo Host and Play Party Guest:
+                // Ogg/Opus needs 1200ms for 1s pages; MP3/M4A/FLAC/AAC use fast 400ms.
                 val localFileCachingMs = when {
-                    lowLatencySync -> 350
                     isVideoFlow -> 900
-                    else -> 1200
+                    isOggOrOpus -> 1200
+                    else -> 400
                 }
                 media.addOption(":file-caching=$localFileCachingMs")
             }
