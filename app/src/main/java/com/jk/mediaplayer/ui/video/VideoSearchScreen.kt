@@ -144,7 +144,10 @@ fun VideoSearchScreen(
                             Text(
                                 text = "Search videos, folders...",
                                 color = textSecondary,
-                                fontSize = 17.sp
+                                fontSize = 17.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         trailingIcon = {

@@ -208,7 +208,10 @@ fun BlacklistPickerDialog(
                         Text(
                             if (isFolderMode) "Search folders..." else "Search files...",
                             color = textSecondary,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     singleLine = true,

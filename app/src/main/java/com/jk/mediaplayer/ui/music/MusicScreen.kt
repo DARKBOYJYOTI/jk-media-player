@@ -1366,10 +1366,7 @@ fun HomeSectionView(
     val topAlbumsChunks = remember(topAlbums) { topAlbums.chunked(4) }
     val topAlbumsPagerState = rememberPagerState(pageCount = { topAlbumsChunks.size })
 
-    val quickPickChunks = remember(quickPickTracks) { quickPickTracks.chunked(4) }
-    val quickPickPagerState = rememberPagerState(pageCount = { quickPickChunks.size })
-
-    // Personalized Online Mix from enabled music extensions (hidden when no extension is enabled).
+    // Personalized Online Mix from enabled music extensions, blended dynamically into Quick Picks.
     val prefsManager = remember { PreferencesManager(context) }
     val hasEnabledExtensions = remember(refreshSeed) {
         com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context).isNotEmpty()
@@ -1380,14 +1377,12 @@ fun HomeSectionView(
             else emptyList()
         )
     }
-    var isLoadingOnlineMix by remember { mutableStateOf(false) }
 
     LaunchedEffect(hasEnabledExtensions, refreshSeed) {
         if (!hasEnabledExtensions) {
             onlineMixTracks = emptyList()
             return@LaunchedEffect
         }
-        isLoadingOnlineMix = true
         val seedIds = prefsManager.getRecentExtensionTrackIds()
         val tasteArtists = (topArtists.map { it.name } + artists.take(6).map { it.name })
             .map { it.trim() }
@@ -1403,11 +1398,48 @@ fun HomeSectionView(
         if (fresh.isNotEmpty()) {
             onlineMixTracks = fresh
         }
-        isLoadingOnlineMix = false
     }
 
-    val onlineMixChunks = remember(onlineMixTracks) { onlineMixTracks.chunked(4) }
-    val onlineMixPagerState = rememberPagerState(pageCount = { onlineMixChunks.size })
+    // Unified Quick Picks: dynamically interleaves 2 local + 2 online tracks per 4-row page
+    // when an extension is enabled, or falls back cleanly to 100% local / 100% online.
+    val unifiedQuickPickTracks = remember(quickPickTracks, onlineMixTracks, hasEnabledExtensions) {
+        if (!hasEnabledExtensions || onlineMixTracks.isEmpty()) {
+            quickPickTracks
+        } else if (quickPickTracks.isEmpty()) {
+            onlineMixTracks
+        } else {
+            val merged = ArrayList<AudioItem>(24)
+            val seenTitles = HashSet<String>()
+            var li = 0
+            var oi = 0
+            while (merged.size < 24 && (li < quickPickTracks.size || oi < onlineMixTracks.size)) {
+                repeat(2) {
+                    while (li < quickPickTracks.size) {
+                        val t = quickPickTracks[li++]
+                        val key = t.title.trim().lowercase()
+                        if (seenTitles.add(key)) {
+                            merged.add(t)
+                            break
+                        }
+                    }
+                }
+                repeat(2) {
+                    while (oi < onlineMixTracks.size) {
+                        val t = onlineMixTracks[oi++]
+                        val key = t.title.trim().lowercase()
+                        if (seenTitles.add(key)) {
+                            merged.add(t)
+                            break
+                        }
+                    }
+                }
+            }
+            merged
+        }
+    }
+
+    val quickPickChunks = remember(unifiedQuickPickTracks) { unifiedQuickPickTracks.chunked(4) }
+    val quickPickPagerState = rememberPagerState(pageCount = { quickPickChunks.size })
 
     // Pre-warm the first 2 pages of Online Mix covers into Coil RAM cache for instant horizontal swipes.
     val prewarmLoader = context.imageLoader
@@ -1496,9 +1528,6 @@ fun HomeSectionView(
                 if (quickPickPagerState.pageCount > 0) quickPickPagerState.scrollToPage(0)
             } catch (_: Exception) {}
             try {
-                if (onlineMixPagerState.pageCount > 0) onlineMixPagerState.scrollToPage(0)
-            } catch (_: Exception) {}
-            try {
                 if (recentlyAddedAlbumsPagerState.pageCount > 0) recentlyAddedAlbumsPagerState.scrollToPage(0)
             } catch (_: Exception) {}
             try {
@@ -1543,8 +1572,8 @@ fun HomeSectionView(
                     )
                 }
             } else {
-                // 1. "Quick Picks" Clean Section Header (offline library)
-                if (quickPickTracks.isNotEmpty()) {
+                // 1. Unified "Quick Picks" (dynamically blends local + online tracks when extension enabled)
+                if (unifiedQuickPickTracks.isNotEmpty()) {
                 item(key = "home_quick_picks_header", contentType = "home_section_header") {
                     HomeSectionHeader(
                         title = "Quick Picks",
@@ -1556,8 +1585,8 @@ fun HomeSectionView(
                                 border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = quickPickTracks.isNotEmpty()) {
-                                        onPlayAllOrShuffle(quickPickTracks, "Quick Picks", false)
+                                    .clickable(enabled = unifiedQuickPickTracks.isNotEmpty()) {
+                                        onPlayAllOrShuffle(unifiedQuickPickTracks, "Quick Picks", false)
                                     }
                             ) {
                                 Row(
@@ -1583,7 +1612,7 @@ fun HomeSectionView(
                     )
                 }
 
-            // Quick picks: one mix per swipe (snapping pager), each mix plays only its own songs
+            // Quick picks: one mix per swipe (snapping pager), dynamically blending offline & online tracks
             item(key = "home_quick_picks_pager", contentType = "home_quick_picks_pager") {
                 val quickPickMaxRows = remember(quickPickChunks) {
                     (quickPickChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
@@ -1600,34 +1629,45 @@ fun HomeSectionView(
                     verticalAlignment = Alignment.Top,
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     pageSpacing = 16.dp,
-                    key = { pageIndex -> "quickpick_$pageIndex" },
+                    key = { pageIndex -> "quickpick_${refreshSeed}_$pageIndex" },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(quickPickPagerHeight)
                 ) { pageIndex ->
                     val chunk = quickPickChunks.getOrNull(pageIndex).orEmpty()
-                    // Lightweight page instead of a bordered card: fewer layers to compose and
-                    // draw per frame, which is what made Quick picks scroll jittery.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                     ) {
-                        // The 4 songs inside this page
                         chunk.forEach { track ->
                             QuickPickTrackRow(
                                 track = track,
                                 isPlayingThis = track.id == currentTrack?.id,
                                 isPlaying = isPlaying,
-                                onClick = { onTrackClick(quickPickTracks, quickPickTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0), "Quick picks") },
+                                onClick = {
+                                    if (track.isRemoteTrack) {
+                                        onTrackClick(listOf(track), 0, "Quick Picks")
+                                    } else {
+                                        onTrackClick(
+                                            quickPickTracks,
+                                            quickPickTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0),
+                                            "Quick Picks"
+                                        )
+                                    }
+                                },
                                 onPlayNext = onPlayNext,
                                 onAddToQueue = onAddToQueue,
                                 onGoToAlbum = { alb ->
-                                    val target = albums.firstOrNull { it.name.equals(alb, ignoreCase = true) } ?: AlbumItem(alb, track.artist, null, tracks.filter { it.album.equals(alb, ignoreCase = true) })
-                                    onAlbumClick(target)
+                                    if (!track.isRemoteTrack) {
+                                        val target = albums.firstOrNull { it.name.equals(alb, ignoreCase = true) } ?: AlbumItem(alb, track.artist, null, tracks.filter { it.album.equals(alb, ignoreCase = true) })
+                                        onAlbumClick(target)
+                                    }
                                 },
                                 onGoToArtist = { art ->
-                                    val target = resolveArtist(art, artists, tracks)
-                                    onArtistClick(target)
+                                    if (!track.isRemoteTrack) {
+                                        val target = resolveArtist(art, artists, tracks)
+                                        onArtistClick(target)
+                                    }
                                 },
                                 onShowDetails = onShowDetails,
                                 onOpenTagEditor = onOpenTagEditor,
@@ -1639,93 +1679,6 @@ fun HomeSectionView(
                     }
                 }
             }
-            }
-
-            // 1b. Personalized "Online Mix" (Metrolist-style 4-row snapping pager, shown only when an extension is enabled)
-            if (hasEnabledExtensions && (onlineMixTracks.isNotEmpty() || isLoadingOnlineMix)) {
-                item(key = "home_online_mix_header", contentType = "home_section_header") {
-                    HomeSectionHeader(
-                        title = "Online Mix",
-                        modifier = Modifier.padding(top = 24.dp, bottom = 10.dp),
-                        action = {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MusicRed.copy(alpha = if (isDark) 0.2f else 0.12f),
-                                border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = onlineMixTracks.isNotEmpty()) {
-                                        onPlayAllOrShuffle(onlineMixTracks, "Online Mix", false)
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Play all Online Mix",
-                                        tint = MusicRed,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Play all",
-                                        color = if (isDark) Color.White else MusicRed,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    )
-                }
-
-                if (onlineMixChunks.isNotEmpty()) {
-                    item(key = "home_online_mix_pager", contentType = "home_quick_picks_pager") {
-                        val onlineMixMaxRows = remember(onlineMixChunks) {
-                            (onlineMixChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
-                        }
-                        val onlineMixPagerHeight = (onlineMixMaxRows * 64 + 2).dp
-                        val onlineMixFling = PagerDefaults.flingBehavior(
-                            state = onlineMixPagerState,
-                            pagerSnapDistance = PagerSnapDistance.atMost(onlineMixChunks.size.coerceAtLeast(1))
-                        )
-                        HorizontalPager(
-                            state = onlineMixPagerState,
-                            beyondViewportPageCount = 1,
-                            flingBehavior = onlineMixFling,
-                            verticalAlignment = Alignment.Top,
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            pageSpacing = 16.dp,
-                            key = { pageIndex -> "onlinemix_${refreshSeed}_$pageIndex" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(onlineMixPagerHeight)
-                        ) { pageIndex ->
-                            val chunk = onlineMixChunks.getOrNull(pageIndex).orEmpty()
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                chunk.forEach { track ->
-                                    QuickPickTrackRow(
-                                        track = track,
-                                        isPlayingThis = track.id == currentTrack?.id,
-                                        isPlaying = isPlaying,
-                                        onClick = { onTrackClick(listOf(track), 0, "Online Mix") },
-                                        onPlayNext = onPlayNext,
-                                        onAddToQueue = onAddToQueue,
-                                        onGoToAlbum = {},
-                                        onGoToArtist = {},
-                                        onShowDetails = onShowDetails,
-                                        onOpenTagEditor = onOpenTagEditor,
-                                        onOpenRingtoneCutter = onOpenRingtoneCutter,
-                                        onDeleteTrack = onDeleteTrack,
-                                        onBlacklistTrack = onBlacklistTrack
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             // 2. Quick Playlists shortcuts: icon + label, no card surface so they cost one text
@@ -2721,13 +2674,24 @@ fun QuickPickTrackRow(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = displayArtist,
-                color = if (isPlayingThis) MusicRed.copy(alpha = 0.8f) else textColorSecondary,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (track.isRemoteTrack) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = "Online track",
+                        tint = if (isPlayingThis) MusicRed.copy(alpha = 0.85f) else textColorSecondary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = displayArtist,
+                    color = if (isPlayingThis) MusicRed.copy(alpha = 0.8f) else textColorSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Box {
@@ -4786,7 +4750,16 @@ private fun PlaylistSongPickerDialog(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search songs by title or artist...", color = textSecondary, fontSize = 13.sp) },
+                    placeholder = {
+                        Text(
+                            "Search songs by title or artist...",
+                            color = textSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     singleLine = true,
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = null, tint = textSecondary, modifier = Modifier.size(20.dp))

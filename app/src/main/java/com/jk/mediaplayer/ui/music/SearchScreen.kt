@@ -413,6 +413,9 @@ fun SearchScreen(
                                         text = "Search songs, albums, artists...",
                                         color = textColorSecondary.copy(alpha = 0.6f),
                                         fontSize = 17.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                         style = LocalTextStyle.current.copy(
                                             platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
                                         )

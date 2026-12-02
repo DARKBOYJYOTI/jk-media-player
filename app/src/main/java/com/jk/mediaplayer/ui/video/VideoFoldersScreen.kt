@@ -301,7 +301,15 @@ fun VideoFoldersScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search videos or folders...", fontSize = 15.sp) },
+                    placeholder = {
+                        Text(
+                            text = "Search videos or folders...",
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = VideoIndigo) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
