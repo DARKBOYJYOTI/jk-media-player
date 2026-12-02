@@ -1336,6 +1336,104 @@ fun MusicAppRoot(
                 )
             }
 
+            // Play Party: 3-dot "Start Play Party" / "Play in Party" + Missing Extension Host Alert
+            val mainPrefs = remember { PreferencesManager(context) }
+            val pendingPartyTrack by com.jk.mediaplayer.party.PlayPartyManager.pendingStartTrack.collectAsState()
+            val missingExtAlert by com.jk.mediaplayer.party.PlayPartyManager.missingExtensionAlert.collectAsState()
+            var partyNamePromptTrack by remember { mutableStateOf<AudioItem?>(null) }
+            var partyNameDraft by remember { mutableStateOf("") }
+
+            fun startPartyAndPlayTrack(track: AudioItem, hostName: String) {
+                val curRole = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.role
+                val started = if (curRole == com.jk.mediaplayer.party.PartyRole.HOST) {
+                    true
+                } else {
+                    com.jk.mediaplayer.party.PlayPartyManager.startHosting(context, hostName)
+                }
+                if (started) {
+                    onPlayTrackRequest(listOf(track), 0, "Play Party")
+                    val code = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.pairingCode
+                    AppToast.show(if (curRole == com.jk.mediaplayer.party.PartyRole.HOST) "Playing '${track.title}' in Party" else "Play Party started • Code: $code")
+                } else {
+                    AppToast.show("Could not start Play Party")
+                }
+            }
+
+            LaunchedEffect(pendingPartyTrack) {
+                val target = pendingPartyTrack ?: return@LaunchedEffect
+                com.jk.mediaplayer.party.PlayPartyManager.clearPendingStartTrack()
+                val savedName = mainPrefs.getPlayPartyName()
+                if (savedName.isBlank()) {
+                    partyNameDraft = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: ""
+                    partyNamePromptTrack = target
+                } else {
+                    startPartyAndPlayTrack(target, savedName)
+                }
+            }
+
+            partyNamePromptTrack?.let { targetTrack ->
+                AlertDialog(
+                    onDismissRequest = { partyNamePromptTrack = null },
+                    shape = RoundedCornerShape(20.dp),
+                    title = { Text("Play Party Name", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Enter your name before hosting '${targetTrack.title}'.", fontSize = 13.sp)
+                            OutlinedTextField(
+                                value = partyNameDraft,
+                                onValueChange = { if (it.length <= 24) partyNameDraft = it },
+                                placeholder = { Text("Your name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val cleaned = partyNameDraft.trim()
+                            if (cleaned.isBlank()) {
+                                AppToast.show("Please enter a name")
+                                return@TextButton
+                            }
+                            mainPrefs.setPlayPartyName(cleaned)
+                            partyNamePromptTrack = null
+                            startPartyAndPlayTrack(targetTrack, cleaned)
+                        }) {
+                            Text("Start Party", color = MusicRed, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { partyNamePromptTrack = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            missingExtAlert?.let { alert ->
+                AlertDialog(
+                    onDismissRequest = { com.jk.mediaplayer.party.PlayPartyManager.dismissMissingExtensionAlert() },
+                    shape = RoundedCornerShape(20.dp),
+                    title = { Text("Guest Missing Extension", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Text(
+                            "${alert.guestName} doesn't have the music extension installed. Online songs won't play on their device unless they install it (local songs will still play).",
+                            fontSize = 14.sp
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { com.jk.mediaplayer.party.PlayPartyManager.dismissMissingExtensionAlert() }) {
+                            Text("OK", color = MusicRed, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { com.jk.mediaplayer.party.PlayPartyManager.kickGuest(alert.guestId) }) {
+                            Text("Remove Guest", color = Color(0xFFFF5252))
+                        }
+                    }
+                )
+            }
+
             GlobalAppToastHost()
         }
     }

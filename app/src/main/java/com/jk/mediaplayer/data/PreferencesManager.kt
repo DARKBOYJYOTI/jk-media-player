@@ -1150,6 +1150,14 @@ fun clearMetadataCache() {
         return prefs.getString("cached_online_mix_$authority", null)
     }
 
+    fun getPlayPartyName(): String {
+        return prefs.getString("play_party_display_name", "")?.trim().orEmpty()
+    }
+
+    fun setPlayPartyName(name: String) {
+        prefs.edit().putString("play_party_display_name", name.trim()).apply()
+    }
+
 }
 
 data class PlaybackSession(

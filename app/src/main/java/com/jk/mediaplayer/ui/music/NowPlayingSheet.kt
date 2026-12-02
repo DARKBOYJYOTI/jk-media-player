@@ -730,6 +730,22 @@ fun NowPlayingSheet(
                                 shareTrack(context, track)
                             }
                         )
+                        val partyRole = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.role
+                        if (partyRole != com.jk.mediaplayer.party.PartyRole.GUEST) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (partyRole == com.jk.mediaplayer.party.PartyRole.HOST) "Play in Party" else "Start Play Party",
+                                        color = playerTextColorPrimary
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.Groups, contentDescription = null, tint = playerTextColorPrimary) },
+                                onClick = {
+                                    showPlayerDropdown = false
+                                    com.jk.mediaplayer.party.PlayPartyManager.requestStartWithTrack(track)
+                                }
+                            )
+                        }
                         if (!track.isRemoteTrack) {
                             DropdownMenuItem(
                                 text = { Text("Go to album", color = playerTextColorPrimary) },

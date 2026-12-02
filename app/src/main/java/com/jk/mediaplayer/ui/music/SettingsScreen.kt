@@ -258,6 +258,7 @@ fun SettingsScreen(
                         Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"),
                         Triple("LIBRARY", "Filters, blacklists, network stream", "LIBRARY"),
                         Triple("EXTENSIONS", "Installed extensions, toggles, and updates", "EXTENSIONS"),
+                        Triple("PLAY PARTY", "Host or join a local party, display name", "PLAY PARTY"),
                         Triple("ABOUT", "About, terms of service, help", "ABOUT")
                     )
                     preferenceRows.forEach { (title, subtitle, key) ->
@@ -423,6 +424,16 @@ fun SettingsScreen(
                     }
                     "EXTENSIONS" -> {
                         MusicExtensionsPageContent(
+                            prefsManager = prefsManager,
+                            isDark = isDark,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            textPrimary = textPrimary,
+                            textSecondary = textSecondary
+                        )
+                    }
+                    "PLAY PARTY" -> {
+                        PlayPartySettingsPageContent(
                             prefsManager = prefsManager,
                             isDark = isDark,
                             cardBg = cardBg,
@@ -963,5 +974,551 @@ private fun SettingsQuickAction(
                 Text(subtitle, fontSize = 13.sp, color = textSecondary)
             }
         }
+    }
+}
+
+@Composable
+private fun PlayPartySettingsPageContent(
+    prefsManager: PreferencesManager,
+    isDark: Boolean,
+    cardBg: Color,
+    cardBorder: Color,
+    textPrimary: Color,
+    textSecondary: Color
+) {
+    val context = LocalContext.current
+    val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
+    val discoveredRooms by com.jk.mediaplayer.party.PlayPartyManager.discoveredRooms.collectAsState()
+
+    var displayName by remember { mutableStateOf(prefsManager.getPlayPartyName()) }
+    var showNameDialog by remember { mutableStateOf(false) }
+    var nameInput by remember { mutableStateOf(displayName) }
+    var pendingAfterName by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    var selectedRoomForJoin by remember { mutableStateOf<com.jk.mediaplayer.party.DiscoveredRoom?>(null) }
+    var pairingCodeInput by remember { mutableStateOf("") }
+    var isJoining by remember { mutableStateOf(false) }
+
+    var showManualJoin by remember { mutableStateOf(false) }
+    var manualIpInput by remember { mutableStateOf("") }
+    var manualPortInput by remember { mutableStateOf("") }
+    var manualCodeInput by remember { mutableStateOf("") }
+
+    DisposableEffect(partyState.role) {
+        if (partyState.role == com.jk.mediaplayer.party.PartyRole.NONE) {
+            com.jk.mediaplayer.party.PlayPartyManager.startRoomDiscovery(context)
+        }
+        onDispose {
+            com.jk.mediaplayer.party.PlayPartyManager.stopRoomDiscovery()
+        }
+    }
+
+    fun requireNameThen(action: () -> Unit) {
+        val current = prefsManager.getPlayPartyName()
+        if (current.isBlank()) {
+            nameInput = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: ""
+            pendingAfterName = action
+            showNameDialog = true
+        } else {
+            displayName = current
+            action()
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. User Display Name Card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = cardBg,
+            border = BorderStroke(1.dp, cardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MusicRed.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = MusicRed, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Your Play Party Name", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+                    Text(
+                        text = displayName.ifBlank { "Not set yet" },
+                        fontSize = 13.sp,
+                        color = if (displayName.isBlank()) MusicRed else textSecondary
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        nameInput = displayName
+                        pendingAfterName = null
+                        showNameDialog = true
+                    }
+                ) {
+                    Text(if (displayName.isBlank()) "Set Name" else "Change", color = MusicRed, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        when (partyState.role) {
+            com.jk.mediaplayer.party.PartyRole.HOST -> {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "HOSTING PLAY PARTY",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MusicRed,
+                            letterSpacing = 1.2.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "${partyState.hostName}'s Party",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text("4-Digit Pairing Code", fontSize = 12.sp, color = textSecondary)
+                        Spacer(Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MusicRed.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = partyState.pairingCode,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 6.sp,
+                                color = MusicRed,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "IP: ${partyState.hostIp}:${partyState.serverPort} • ${partyState.statusMessage}",
+                            fontSize = 12.sp,
+                            color = textSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                com.jk.mediaplayer.party.PlayPartyManager.stopParty()
+                                AppToast.show("Play Party ended")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MusicRed),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("End Party", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (partyState.guests.isNotEmpty()) {
+                    Text(
+                        text = "LISTENERS (${partyState.guests.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MusicRed,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            partyState.guests.forEachIndexed { idx, guest ->
+                                if (idx > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = cardBorder)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(guest.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+                                        Text(
+                                            text = if (guest.hasExtension) "Extension ready (Local + Online)" else "No extension (Local only)",
+                                            fontSize = 11.5.sp,
+                                            color = if (guest.hasExtension) textSecondary else MusicRed
+                                        )
+                                    }
+                                    IconButton(onClick = { com.jk.mediaplayer.party.PlayPartyManager.kickGuest(guest.id) }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Remove", tint = textSecondary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            com.jk.mediaplayer.party.PartyRole.GUEST -> {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "CONNECTED TO PARTY",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MusicRed,
+                            letterSpacing = 1.2.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "${partyState.hostName}'s Party",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(partyState.statusMessage, fontSize = 12.5.sp, color = textSecondary)
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                com.jk.mediaplayer.party.PlayPartyManager.stopParty()
+                                AppToast.show("Left Play Party")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MusicRed),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Leave Party", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            com.jk.mediaplayer.party.PartyRole.NONE -> {
+                // Host Button Card
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable {
+                            requireNameThen {
+                                val ok = com.jk.mediaplayer.party.PlayPartyManager.startHosting(
+                                    context,
+                                    prefsManager.getPlayPartyName()
+                                )
+                                if (!ok) AppToast.show("Could not start Play Party server")
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MusicRed.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Groups, contentDescription = null, tint = MusicRed, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Host a Play Party", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+                            Text("Generate a 4-digit code for friends on Wi-Fi or Hotspot", fontSize = 12.5.sp, color = textSecondary)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = textSecondary)
+                    }
+                }
+
+                // Available Rooms on Wi-Fi / Hotspot
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "AVAILABLE ROOMS (${discoveredRooms.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MusicRed,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CircularProgressIndicator(
+                        color = MusicRed,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+
+                if (discoveredRooms.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Default.Wifi, contentDescription = null, tint = textSecondary, modifier = Modifier.size(28.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Text("Searching for nearby rooms...", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Make sure both phones are on the same Wi-Fi or Hotspot.",
+                                fontSize = 12.sp,
+                                color = textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    discoveredRooms.forEach { room ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    requireNameThen {
+                                        pairingCodeInput = ""
+                                        selectedRoomForJoin = room
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MusicRed.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Radio, contentDescription = null, tint = MusicRed, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${room.hostName}'s Party", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+                                    Text("${room.ip} • ${room.listenerCount} listener(s)", fontSize = 12.sp, color = textSecondary)
+                                }
+                                Text("Join", color = MusicRed, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Manual IP + Code Fallback
+                TextButton(
+                    onClick = { showManualJoin = !showManualJoin },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        text = if (showManualJoin) "Hide manual IP join" else "Room not showing? Join by IP & code",
+                        color = textSecondary,
+                        fontSize = 12.5.sp
+                    )
+                }
+
+                if (showManualJoin) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = manualIpInput,
+                                onValueChange = { manualIpInput = it },
+                                label = { Text("Host IP (e.g. 192.168.43.1)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = manualPortInput,
+                                    onValueChange = { manualPortInput = it.filter(Char::isDigit) },
+                                    label = { Text("Port") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = manualCodeInput,
+                                    onValueChange = { if (it.length <= 4) manualCodeInput = it.filter(Char::isDigit) },
+                                    label = { Text("4-Digit Code") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    val p = manualPortInput.toIntOrNull() ?: 0
+                                    if (manualIpInput.isBlank() || p <= 0 || manualCodeInput.length != 4) {
+                                        AppToast.show("Enter valid IP, port, and 4-digit code")
+                                        return@Button
+                                    }
+                                    requireNameThen {
+                                        isJoining = true
+                                        com.jk.mediaplayer.party.PlayPartyManager.joinParty(
+                                            context = context,
+                                            roomIp = manualIpInput.trim(),
+                                            roomPort = p,
+                                            pairingCode = manualCodeInput,
+                                            guestName = prefsManager.getPlayPartyName()
+                                        ) { ok, msg ->
+                                            isJoining = false
+                                            AppToast.show(msg)
+                                            if (ok) showManualJoin = false
+                                        }
+                                    }
+                                },
+                                enabled = !isJoining,
+                                colors = ButtonDefaults.buttonColors(containerColor = MusicRed),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (isJoining) "Connecting..." else "Connect", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Display Name Prompt Dialog
+    if (showNameDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showNameDialog = false
+                pendingAfterName = null
+            },
+            title = { Text("Play Party Name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter your name so friends can see who is hosting or listening.", fontSize = 13.sp, color = textSecondary)
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { if (it.length <= 24) nameInput = it },
+                        placeholder = { Text("Your name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = nameInput.trim()
+                        if (cleaned.isBlank()) {
+                            AppToast.show("Please enter a name")
+                            return@TextButton
+                        }
+                        prefsManager.setPlayPartyName(cleaned)
+                        displayName = cleaned
+                        showNameDialog = false
+                        val next = pendingAfterName
+                        pendingAfterName = null
+                        next?.invoke()
+                    }
+                ) { Text("Save", color = MusicRed, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showNameDialog = false
+                    pendingAfterName = null
+                }) { Text("Cancel", color = textSecondary) }
+            }
+        )
+    }
+
+    // 4-Digit Pairing Code Dialog
+    val roomToJoin = selectedRoomForJoin
+    if (roomToJoin != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isJoining) selectedRoomForJoin = null },
+            title = { Text("Join ${roomToJoin.hostName}'s Party") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter the 4-digit pairing code shown on ${roomToJoin.hostName}'s screen.", fontSize = 13.sp, color = textSecondary)
+                    OutlinedTextField(
+                        value = pairingCodeInput,
+                        onValueChange = { if (it.length <= 4) pairingCodeInput = it.filter(Char::isDigit) },
+                        placeholder = { Text("4-digit code") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isJoining && pairingCodeInput.length == 4,
+                    onClick = {
+                        isJoining = true
+                        com.jk.mediaplayer.party.PlayPartyManager.joinParty(
+                            context = context,
+                            roomIp = roomToJoin.ip,
+                            roomPort = roomToJoin.port,
+                            pairingCode = pairingCodeInput,
+                            guestName = prefsManager.getPlayPartyName()
+                        ) { ok, msg ->
+                            isJoining = false
+                            AppToast.show(msg)
+                            if (ok) selectedRoomForJoin = null
+                        }
+                    }
+                ) { Text(if (isJoining) "Joining..." else "Join", color = MusicRed, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(enabled = !isJoining, onClick = { selectedRoomForJoin = null }) {
+                    Text("Cancel", color = textSecondary)
+                }
+            }
+        )
     }
 }

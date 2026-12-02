@@ -1998,6 +1998,23 @@ fun SongOptionsMenu(
                 AppToast.show("Added '${track.title}' to queue")
             }
         )
+        val partyRole = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.role
+        if (partyRole != com.jk.mediaplayer.party.PartyRole.GUEST) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (partyRole == com.jk.mediaplayer.party.PartyRole.HOST) "Play in Party" else "Start Play Party",
+                        color = textColor,
+                        fontSize = 17.sp
+                    )
+                },
+                leadingIcon = { Icon(Icons.Default.Groups, contentDescription = null, tint = textColor, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    onDismissRequest()
+                    com.jk.mediaplayer.party.PlayPartyManager.requestStartWithTrack(track)
+                }
+            )
+        }
         if (!track.isRemoteTrack) {
             DropdownMenuItem(
                 text = { Text("Add to playlist", color = textColor, fontSize = 17.sp) },

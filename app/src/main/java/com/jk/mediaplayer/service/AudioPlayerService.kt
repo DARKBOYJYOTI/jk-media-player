@@ -122,6 +122,8 @@ class AudioPlayerService : Service() {
     private var pendingFallbackUrl: String? = null
     private var pendingFallbackHeaders: Map<String, String> = emptyMap()
     private var consecutiveAutoSkipCount: Int = 0
+    private var pendingPartySyncSeekMs: Long = -1L
+    private var pendingPartyShouldPlay: Boolean = true
 
     private val _playlist = MutableStateFlow<List<AudioItem>>(emptyList())
     val playlist: StateFlow<List<AudioItem>> = _playlist.asStateFlow()
@@ -184,6 +186,20 @@ class AudioPlayerService : Service() {
         setupMediaSession()
         _favoriteTrackIds.value = prefsManager.getFavorites()
         registerBecomingNoisyReceiver()
+        com.jk.mediaplayer.party.PlayPartyManager.attachServiceCallbacks(
+            context = this,
+            hostProvider = {
+                Triple(
+                    _currentTrack.value,
+                    playerController?.isPlaying?.value == true,
+                    playerController?.currentPositionMs() ?: 0L
+                )
+            },
+            onApplyRemoteState = { state -> applyRemotePartyState(state) },
+            onPartyClosedForGuest = { reason ->
+                com.jk.mediaplayer.ui.common.AppToast.show(reason)
+            }
+        )
 
         scope.launch {
             playerController?.isPlaying?.collect { isPlaying ->
@@ -192,13 +208,27 @@ class AudioPlayerService : Service() {
                         clearLoadingSpinner()
                     }
                     acquireWakeLock()
+                    if (pendingPartySyncSeekMs >= 0L) {
+                        val target = pendingPartySyncSeekMs
+                        val shouldPlay = pendingPartyShouldPlay
+                        pendingPartySyncSeekMs = -1L
+                        if (target > 500L) {
+                            playerController?.seekTo(target)
+                        }
+                        if (!shouldPlay) {
+                            playerController?.pause()
+                        }
+                    }
                 } else {
                     // Release the partial wake lock when paused so the device can enter deep sleep.
                     releaseWakeLock()
                 }
                 val loadingNow = !isPlaying && _isTrackLoading.value
                 updatePlaybackState(isPlaying, buffering = loadingNow)
-                _currentTrack.value?.let { showNotification(it, isPlaying, currentArtBitmap) }
+                _currentTrack.value?.let { trk ->
+                    showNotification(trk, isPlaying, currentArtBitmap)
+                    broadcastPartyStateIfHost(trk, isPlaying, playerController?.currentPositionMs() ?: 0L)
+                }
             }
         }
 
@@ -636,6 +666,7 @@ class AudioPlayerService : Service() {
         extensionResolveJob = null
 
         val isExtTrack = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(track.path)
+        broadcastPartyStateIfHost(track, !isExtTrack, 0L)
         if (!isExtTrack) {
             consecutiveAutoSkipCount = 0
             clearLoadingSpinner()
@@ -930,6 +961,9 @@ class AudioPlayerService : Service() {
         }
         playerController?.seekTo(timeMs)
         updatePlaybackState(playerController?.isPlaying?.value == true, timeMs, buffering = _isTrackLoading.value)
+        _currentTrack.value?.let { trk ->
+            broadcastPartyStateIfHost(trk, playerController?.isPlaying?.value == true, timeMs)
+        }
     }
 
     fun seekBy(deltaMs: Long) {
@@ -938,7 +972,57 @@ class AudioPlayerService : Service() {
             requestLoadingSpinner(delayMs = 600L)
         }
         playerController?.seekBy(deltaMs)
+        val pos = playerController?.currentPositionMs() ?: 0L
         updatePlaybackState(playerController?.isPlaying?.value == true, buffering = _isTrackLoading.value)
+        _currentTrack.value?.let { trk ->
+            broadcastPartyStateIfHost(trk, playerController?.isPlaying?.value == true, pos)
+        }
+    }
+
+    private fun broadcastPartyStateIfHost(track: AudioItem, isPlaying: Boolean, positionMs: Long) {
+        if (com.jk.mediaplayer.party.PlayPartyManager.partyState.value.role == com.jk.mediaplayer.party.PartyRole.HOST) {
+            com.jk.mediaplayer.party.PlayPartyManager.broadcastHostState(track, isPlaying, positionMs)
+        }
+    }
+
+    private fun applyRemotePartyState(state: com.jk.mediaplayer.party.RemotePartyState) {
+        val elapsedMs = if (state.isPlaying) {
+            ((System.currentTimeMillis() + state.estimatedOffsetMs) - state.serverTimeMs).coerceAtLeast(0L)
+        } else 0L
+        val targetPos = (state.positionMs + elapsedMs).coerceAtLeast(0L)
+
+        val currentPath = _currentTrack.value?.path
+        if (currentPath != state.track.path) {
+            if (state.isExtensionTrack &&
+                com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(this).isEmpty()
+            ) {
+                playerController?.stop()
+                _currentTrack.value = state.track
+                _playlist.value = listOf(state.track)
+                currentIndex = 0
+                _playbackSource.value = "Play Party"
+                updatePlaybackState(false, 0L)
+                showNotification(state.track, false)
+                com.jk.mediaplayer.ui.common.AppToast.show("Install the music extension to play online party songs")
+                return
+            }
+            pendingPartySyncSeekMs = targetPos
+            pendingPartyShouldPlay = state.isPlaying
+            playTrackList(listOf(state.track), 0, "Play Party")
+            return
+        }
+
+        val currentlyPlaying = playerController?.isPlaying?.value == true
+        if (state.isPlaying && !currentlyPlaying) {
+            requestAudioFocus()
+            playerController?.play()
+        } else if (!state.isPlaying && currentlyPlaying) {
+            playerController?.pause()
+        }
+        val curPos = playerController?.currentPositionMs() ?: 0L
+        if (kotlin.math.abs(curPos - targetPos) > 550L) {
+            playerController?.seekTo(targetPos)
+        }
     }
 
     fun setVolume(volume: Int) {
@@ -1365,6 +1449,7 @@ class AudioPlayerService : Service() {
         playerController?.release()
         playerController = null
         releaseWakeLock()
+        com.jk.mediaplayer.party.PlayPartyManager.stopParty()
     }
 
     companion object {
