@@ -35,7 +35,6 @@ import com.jk.mediaplayer.ui.common.AppToast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.SupervisorJob
@@ -202,6 +201,18 @@ class AudioPlayerService : Service() {
                     onTrackEnded()
                 }
             }
+            onPlaybackSettled = { settledPosMs ->
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (com.jk.mediaplayer.party.PlayPartyManager.hasConnectedGuests() &&
+                        playerController?.isPlaying?.value == true
+                    ) {
+                        _currentTrack.value?.let { trk ->
+                            val exactPos = playerController?.exactPositionMs() ?: settledPosMs
+                            broadcastPartyControlIfHost(trk.id, true, exactPos, forceSeek = false)
+                        }
+                    }
+                }
+            }
             onError = { msg ->
                 scope.launch(Dispatchers.Main) {
                     if (pendingFallbackUrl.isNullOrBlank()) {
@@ -230,7 +241,7 @@ class AudioPlayerService : Service() {
                 Triple(
                     _currentTrack.value,
                     playerController?.isPlaying?.value == true,
-                    playerController?.currentPositionMs() ?: 0L
+                    playerController?.exactPositionMs() ?: 0L
                 )
             },
             volumeProvider = { currentPartyVolumeState() },
@@ -789,7 +800,9 @@ class AudioPlayerService : Service() {
                                     0L,
                                     null,
                                     null,
-                                    headers
+                                    headers,
+                                    audioOnly = true,
+                                    lowLatencySync = true
                                 )
                             }
                         }
@@ -800,7 +813,8 @@ class AudioPlayerService : Service() {
                             0L,
                             null,
                             null,
-                            headers
+                            headers,
+                            audioOnly = true
                         )
                     }
                     com.jk.mediaplayer.extensions.MusicExtensionManager.parseExtensionPath(updatedTrack.path)
@@ -823,13 +837,18 @@ class AudioPlayerService : Service() {
                 val waitMs = (startAt - System.currentTimeMillis()).coerceIn(0L, 2_000L)
                 if (waitMs > 0L) delay(waitMs)
                 if (_currentTrack.value?.id == track.id) {
-                    playerController?.playMedia(track.path, track.uri)
+                    playerController?.playMedia(
+                        track.path,
+                        track.uri,
+                        audioOnly = true,
+                        lowLatencySync = true
+                    )
                     updateTrackMetadataAndNotification(track, isPlaying = true)
                 }
             }
             return
         }
-        playerController?.playMedia(track.path, track.uri)
+        playerController?.playMedia(track.path, track.uri, audioOnly = true)
         updateTrackMetadataAndNotification(track, isPlaying = true)
 
         // Asynchronously fetch online artwork and artist if local art is absent or artist is unknown
@@ -1162,7 +1181,16 @@ class AudioPlayerService : Service() {
                     if (activeGuestPrepareId != prep.prepareId) return@withContext
                     requestAudioFocus()
                     lastGuestSyncSeekMs = System.currentTimeMillis()
-                    playerController?.playMedia(media.path, media.uri, media.positionMs, null, null, media.headers)
+                    playerController?.playMedia(
+                        media.path,
+                        media.uri,
+                        media.positionMs,
+                        null,
+                        null,
+                        media.headers,
+                        audioOnly = true,
+                        lowLatencySync = true
+                    )
                 }
             } else {
                 com.jk.mediaplayer.party.PlayPartyManager.notifyGuestReady(prep.prepareId)
@@ -1187,7 +1215,9 @@ class AudioPlayerService : Service() {
                 playAt.positionMs,
                 null,
                 null,
-                media.headers
+                media.headers,
+                audioOnly = true,
+                lowLatencySync = true
             )
         }
     }
@@ -1205,25 +1235,35 @@ class AudioPlayerService : Service() {
             playerController?.play()
         } else if (!ctrl.isPlaying && currentlyPlaying) {
             playerController?.pause()
-            val curPos = playerController?.currentPositionMs() ?: 0L
-            if (kotlin.math.abs(curPos - targetPos) > 150L) {
+            val curPos = playerController?.exactPositionMs() ?: 0L
+            if (kotlin.math.abs(curPos - targetPos) > 120L) {
                 playerController?.seekTo(targetPos)
             }
             return
         }
         if (!ctrl.isPlaying) return
 
-        // Single-shot convergence seek with 2.5s cooldown so LibVLC finishes buffering
-        // cleanly without ping-pong re-seeking or rate oscillation.
         val now = System.currentTimeMillis()
-        val curPos = playerController?.currentPositionMs() ?: 0L
-        val absDrift = kotlin.math.abs(targetPos - curPos)
+        val isOnlineGuestMedia = preparedGuestMedia?.path?.let {
+            it.startsWith("http://", true) || it.startsWith("https://", true)
+        } == true
+        val defaultSeekCompMs = if (isOnlineGuestMedia) 260L else 140L
+        val seekCompMs = playerController?.measuredSeekLatencyMs?.takeIf { it > 0L } ?: defaultSeekCompMs
+
         if (ctrl.forceSeek) {
             lastGuestSyncSeekMs = now
-            playerController?.seekTo((targetPos + 60L).coerceAtLeast(0L))
-        } else if (absDrift > 280L && (now - lastGuestSyncSeekMs) >= 2_500L) {
+            playerController?.seekTo((targetPos + seekCompMs).coerceAtLeast(0L))
+            return
+        }
+
+        // Wait until an in-flight start/seek settles before measuring drift.
+        if (playerController?.isSeekOrStartPending() == true) return
+
+        val curPos = playerController?.exactPositionMs() ?: 0L
+        val absDrift = kotlin.math.abs(targetPos - curPos)
+        if (absDrift > 110L && (now - lastGuestSyncSeekMs) >= 900L) {
             lastGuestSyncSeekMs = now
-            playerController?.seekTo((targetPos + 60L).coerceAtLeast(0L))
+            playerController?.seekTo((targetPos + seekCompMs).coerceAtLeast(0L))
         }
     }
 

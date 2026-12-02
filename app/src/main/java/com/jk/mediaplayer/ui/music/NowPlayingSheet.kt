@@ -1088,9 +1088,10 @@ fun NowPlayingSheet(
                                         spotColor = Color.Black.copy(alpha = 0.40f)
                                     )
                                     .clip(RoundedCornerShape(22.dp))
-                                    .pointerInput(pageTrack.id) {
+                                    .pointerInput(pageTrack.id, isPartyGuest) {
                                         detectTapGestures(
                                             onDoubleTap = { tapOffset ->
+                                                if (isPartyGuest) return@detectTapGestures
                                                 // Read the position only when the gesture happens, so pager
                                                 // pages are not recomposed on every playback tick.
                                                 val position = playbackTime()

@@ -771,8 +771,8 @@ object PlayPartyManager {
 
     private suspend fun runHostSyncTickLoop() {
         while (scope.isActive && _partyState.value.role == PartyRole.HOST) {
-            val isFastWindow = (System.currentTimeMillis() - lastFastSyncBoostMs) < 6_500L
-            delay(if (isFastWindow) 1_500L else 3_000L)
+            val isFastWindow = (System.currentTimeMillis() - lastFastSyncBoostMs) < 4_000L
+            delay(if (isFastWindow) 600L else 2_500L)
             if (guestsMap.isEmpty()) continue
             val live = withContext(Dispatchers.Main) { hostStateProvider?.invoke() } ?: continue
             val track = live.first ?: continue
@@ -842,6 +842,7 @@ object PlayPartyManager {
 
             val conn = GuestConnection(id, name, hasExt, socket, writer)
             guestsMap[id] = conn
+            lastFastSyncBoostMs = System.currentTimeMillis()
             updateHostGuestSnapshot()
 
             sendJsonLine(

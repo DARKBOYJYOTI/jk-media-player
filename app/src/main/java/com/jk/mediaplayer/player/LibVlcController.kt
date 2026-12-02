@@ -95,11 +95,16 @@ class LibVlcController(
     private var pendingResumePositionMs: Long = 0L
     private var pendingSeekTargetMs: Long? = null
     private var pendingSeekStartedAtMs: Long = 0L
+    private var lastTimeChangedPosMs: Long = -1L
+    private var lastTimeChangedAtRealtimeMs: Long = 0L
+    var measuredSeekLatencyMs: Long = 0L
+        private set
     private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
     private var lastPlayedPath: String = ""
     private var lastPlayedUri: Uri? = null
     var onEndReached: (() -> Unit)? = null
+    var onPlaybackSettled: ((Long) -> Unit)? = null
     @Volatile var isSwitchingMedia: Boolean = false
     var hasEnded: Boolean = false
         private set
@@ -184,6 +189,8 @@ class LibVlcController(
                 playbackWatchdogJob?.cancel()
                 playbackWatchdogJob = null
                 _isBuffering.value = false
+                lastTimeChangedPosMs = -1L
+                lastTimeChangedAtRealtimeMs = 0L
                 if (!isSwitchingMedia) {
                     _isPlaying.value = false
                     stopProgressUpdates()
@@ -196,6 +203,8 @@ class LibVlcController(
                 playbackWatchdogJob?.cancel()
                 playbackWatchdogJob = null
                 _isBuffering.value = false
+                lastTimeChangedPosMs = -1L
+                lastTimeChangedAtRealtimeMs = 0L
                 if (!isSwitchingMedia) {
                     _isPlaying.value = false
                     stopProgressUpdates()
@@ -204,6 +213,8 @@ class LibVlcController(
             }
             MediaPlayer.Event.TimeChanged -> {
                 if (event.timeChanged > 0L) {
+                    val nowRt = SystemClock.elapsedRealtime()
+                    val pos = event.timeChanged
                     val wasFirstFrame = !hasEverPlayed
                     hasEverPlayed = true
                     bufferingJob?.cancel()
@@ -211,6 +222,31 @@ class LibVlcController(
                     playbackWatchdogJob?.cancel()
                     playbackWatchdogJob = null
                     _isBuffering.value = false
+                    val seekTarget = pendingSeekTargetMs
+                    if (seekTarget != null) {
+                        val seekElapsed = nowRt - pendingSeekStartedAtMs
+                        val closeToTarget = kotlin.math.abs(pos - seekTarget) <= 1500L
+                        if (closeToTarget || seekElapsed >= 900L) {
+                            pendingSeekTargetMs = null
+                            if (closeToTarget && seekElapsed in 40L..1200L) {
+                                measuredSeekLatencyMs = if (measuredSeekLatencyMs <= 0L) {
+                                    seekElapsed
+                                } else {
+                                    (measuredSeekLatencyMs * 2L + seekElapsed) / 3L
+                                }.coerceIn(60L, 650L)
+                            }
+                            lastTimeChangedPosMs = pos
+                            lastTimeChangedAtRealtimeMs = nowRt
+                            onPlaybackSettled?.invoke(pos)
+                        }
+                    } else {
+                        val wasUnsettled = lastTimeChangedAtRealtimeMs == 0L
+                        lastTimeChangedPosMs = pos
+                        lastTimeChangedAtRealtimeMs = nowRt
+                        if (wasUnsettled) {
+                            onPlaybackSettled?.invoke(pos)
+                        }
+                    }
                     if (awaitResyncFrame && resyncSeekJob?.isActive != true) {
                         awaitResyncFrame = false
                         resyncClearJob?.cancel()
@@ -625,7 +661,8 @@ class LibVlcController(
         username: String? = null,
         password: String? = null,
         httpHeaders: Map<String, String> = emptyMap(),
-        audioOnly: Boolean = false
+        audioOnly: Boolean = false,
+        lowLatencySync: Boolean = false
     ) {
         val vlc = libVLC ?: return
         // A pause fade left running by the previous track must never act on the media that is
@@ -641,6 +678,9 @@ class LibVlcController(
         isSwitchingMedia = true
         hasEnded = false
         hasEverPlayed = false
+        pendingSeekTargetMs = null
+        lastTimeChangedPosMs = -1L
+        lastTimeChangedAtRealtimeMs = 0L
         hasUserSelectedSubtitle = false
         userSelectedSubtitleTrackId = -1
         // Elapsed-realtime clock: pause() compares this value against SystemClock.elapsedRealtime()
@@ -762,9 +802,18 @@ class LibVlcController(
                 ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".alac", ".dsd"
             ).any { path.endsWith(it, true) }
             if (isOnlineStream) {
-                // Audio-only streams use a 1500 ms cache to prevent mid-track underruns on mobile
-                // networks; HD online videos use 5 s to prevent PCR-too-late underruns.
-                media.addOption(":network-caching=${if (audioOnly) 1500 else 5000}")
+                // Play Party uses tight 400ms buffering for near-instant multi-device lock;
+                // regular audio-only streams use 1500ms; HD online videos use 5000ms.
+                val netCacheMs = when {
+                    lowLatencySync -> 400
+                    audioOnly -> 1500
+                    else -> 5000
+                }
+                media.addOption(":network-caching=$netCacheMs")
+                if (lowLatencySync) {
+                    media.addOption(":clock-jitter=0")
+                    media.addOption(":clock-synchro=0")
+                }
                 media.addOption(":http-reconnect")
                 httpHeaders["User-Agent"]?.let { media.addOption(":http-user-agent=$it") }
                 httpHeaders["Referer"]?.let { media.addOption(":http-referrer=$it") }
@@ -780,11 +829,18 @@ class LibVlcController(
                 if (isLocalAudioFile) {
                     media.addOption(":no-video")
                 }
-                // Ogg Opus/Vorbis files commonly pack 1,000 ms of audio per Ogg page; a 400 ms
-                // cache starves and triggers AudioTrack resync clicks on pause/resume. 1,200 ms
-                // accommodates full Ogg pages cleanly across all music formats.
-                val localFileCachingMs = if (isVideoFlow) 900 else 1200
+                // Play Party uses 200ms local file caching so start and seeks settle in ~150-250ms
+                // across all devices; solo playback keeps 1200ms for smooth Ogg/Opus pages.
+                val localFileCachingMs = when {
+                    lowLatencySync -> 200
+                    isVideoFlow -> 900
+                    else -> 1200
+                }
                 media.addOption(":file-caching=$localFileCachingMs")
+                if (lowLatencySync) {
+                    media.addOption(":clock-jitter=0")
+                    media.addOption(":clock-synchro=0")
+                }
             }
             if (isVideoFlow) {
                 // Subtitles are off unless this viewer already chose a track for this playback.
@@ -1139,6 +1195,9 @@ class LibVlcController(
         pauseGeneration++
         pendingPause = false
         isPausedAtZeroVolume = false
+        pendingSeekTargetMs = null
+        lastTimeChangedPosMs = -1L
+        lastTimeChangedAtRealtimeMs = 0L
         cancelVolumeRamp()
         if (player.isPlaying) player.stop()
         _isPlaying.value = false
@@ -1150,6 +1209,8 @@ class LibVlcController(
         val target = timeMs.coerceAtLeast(0L)
         pendingSeekTargetMs = target
         pendingSeekStartedAtMs = SystemClock.elapsedRealtime()
+        lastTimeChangedPosMs = -1L
+        lastTimeChangedAtRealtimeMs = 0L
         mediaPlayer?.time = target
         _currentTime.value = target
     }
@@ -1158,6 +1219,8 @@ class LibVlcController(
     fun resetProgress() {
         pendingResumePositionMs = 0L
         pendingSeekTargetMs = null
+        lastTimeChangedPosMs = -1L
+        lastTimeChangedAtRealtimeMs = 0L
         _currentTime.value = 0L
         _totalDuration.value = 0L
     }
@@ -1195,6 +1258,28 @@ class LibVlcController(
     fun currentPositionMs(): Long {
         val live = mediaPlayer?.time ?: -1L
         return if (live > 0L) live else _currentTime.value
+    }
+
+    /**
+     * Sub-frame interpolated playback position anchored to the latest LibVLC TimeChanged event.
+     * Eliminates LibVLC's ~250ms polling quantization jitter for high-precision Play Party sync.
+     */
+    fun exactPositionMs(): Long {
+        val player = mediaPlayer
+        if (player?.isPlaying == true && lastTimeChangedAtRealtimeMs > 0L && pendingSeekTargetMs == null) {
+            val elapsed = (SystemClock.elapsedRealtime() - lastTimeChangedAtRealtimeMs).coerceIn(0L, 1200L)
+            return (lastTimeChangedPosMs + elapsed).coerceAtLeast(0L)
+        }
+        val live = player?.time ?: -1L
+        return if (live > 0L) live else _currentTime.value
+    }
+
+    /** True while a seek or initial track start has not yet emitted its first settled TimeChanged tick. */
+    fun isSeekOrStartPending(): Boolean {
+        val seekPending = pendingSeekTargetMs != null &&
+            (SystemClock.elapsedRealtime() - pendingSeekStartedAtMs) < 1200L
+        if (seekPending) return true
+        return mediaPlayer?.isPlaying == true && lastTimeChangedAtRealtimeMs == 0L
     }
 
     fun seekBy(deltaMs: Long) {
