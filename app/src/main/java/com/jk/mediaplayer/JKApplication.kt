@@ -50,17 +50,19 @@ class AudioAlbumArtInterceptor(private val context: Context) : Interceptor {
         }
 
         if (data is AudioItem) {
-            // Coil 2 runs interceptors on Main.immediate by default, before the memory cache, so
-            // every card entering composition used to touch disk here. Keep that off the UI thread.
-            val embeddedFile = withContext(Dispatchers.IO) {
-                val file = AudioAlbumArtCache.getOrExtractArtwork(context, data)
-                if (file != null && file.exists() && file.length() > 0) file else null
-            }
-            if (embeddedFile != null) {
-                val newRequest = request.newBuilder()
-                    .data(embeddedFile)
-                    .build()
-                return chain.proceed(newRequest)
+            if (!data.isRemoteTrack) {
+                // Coil 2 runs interceptors on Main.immediate by default, before the memory cache, so
+                // every card entering composition used to touch disk here. Keep that off the UI thread.
+                val embeddedFile = withContext(Dispatchers.IO) {
+                    val file = AudioAlbumArtCache.getOrExtractArtwork(context, data)
+                    if (file != null && file.exists() && file.length() > 0) file else null
+                }
+                if (embeddedFile != null) {
+                    val newRequest = request.newBuilder()
+                        .data(embeddedFile)
+                        .build()
+                    return chain.proceed(newRequest)
+                }
             }
 
             val resolved = resolveArtwork(
@@ -217,7 +219,14 @@ class JKApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
+        val artOkHttp = okhttp3.OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(5, 25, java.util.concurrent.TimeUnit.SECONDS))
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
         return ImageLoader.Builder(this)
+            .okHttpClient(artOkHttp)
             .components {
                 add(VideoThumbnailInterceptor(this@JKApplication))
                 add(AudioAlbumArtInterceptor(this@JKApplication))

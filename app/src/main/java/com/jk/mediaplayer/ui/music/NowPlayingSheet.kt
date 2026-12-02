@@ -235,7 +235,7 @@ fun NowPlayingSheet(
     var ringtoneTrack by remember { mutableStateOf<AudioItem?>(null) }
     var blacklistConfirmTrack by remember { mutableStateOf<AudioItem?>(null) }
 
-    val effectivePlaylist = remember(playlist, track.id) {
+    val effectivePlaylist = remember(playlist, track.id, track.onlineArtUrl) {
         if (playlist.isNotEmpty() && playlist.any { it.id == track.id }) playlist
         else if (playlist.isNotEmpty()) playlist + track
         else listOf(track)
@@ -257,12 +257,16 @@ fun NowPlayingSheet(
     }
 
     // Online Metadata (Synchronized Lyrics and HD Art) - with smart caching
-    var onlineArtUrl by remember(track.id) { mutableStateOf<String?>(track.onlineArtUrl) }
+    var onlineArtUrl by remember(track.id, track.onlineArtUrl) { mutableStateOf<String?>(track.onlineArtUrl) }
     var fetchedLyrics by remember(track.id) { mutableStateOf<List<LyricsLine>>(emptyList()) }
     var isLoadingLyrics by remember(track.id) { mutableStateOf(false) }
     var lyricsLoaded by remember(track.id) { mutableStateOf(false) }
 
-    LaunchedEffect(track.id) {
+    LaunchedEffect(track.id, track.onlineArtUrl) {
+        if (!track.onlineArtUrl.isNullOrBlank()) {
+            onlineArtUrl = track.onlineArtUrl
+            return@LaunchedEffect
+        }
         // A track that already carries artwork keeps it. YouTube Music results arrive with a
         // real thumbnail, and an iTunes lookup keyed on the channel name used to overwrite it
         // with null, which is why the big player showed the default cover.
@@ -1052,9 +1056,23 @@ fun NowPlayingSheet(
                                 }
                             }
                         }
-                        val pageArtRequest = remember(pageTrack.id, pageTrack.albumArtUri, pageOnlineArt) {
-                            ImageRequest.Builder(context)
-                                .data(if (pageOnlineArt != null) pageTrack.copy(onlineArtUrl = pageOnlineArt) else pageTrack)
+                        val resolvedPageArtUrl = pageOnlineArt?.takeIf { it.isNotBlank() }
+                            ?: if (pageTrack.id == track.id) onlineArtUrl?.takeIf { it.isNotBlank() } else null
+                        val pageArtRequest = remember(pageTrack.id, pageTrack.albumArtUri, resolvedPageArtUrl) {
+                            val builder = ImageRequest.Builder(context)
+                            if (pageTrack.isRemoteTrack && !resolvedPageArtUrl.isNullOrBlank()) {
+                                // Remote tracks load directly from their verified artwork URL and
+                                // share Coil's memory/disk cache with MiniPlayer and Search rows.
+                                builder
+                                    .data(resolvedPageArtUrl)
+                                    .memoryCacheKey(resolvedPageArtUrl)
+                                    .diskCacheKey(resolvedPageArtUrl)
+                            } else {
+                                builder.data(
+                                    if (resolvedPageArtUrl != null) pageTrack.copy(onlineArtUrl = resolvedPageArtUrl) else pageTrack
+                                )
+                            }
+                            builder
                                 .crossfade(false)
                                 .error(R.drawable.ic_default_album_art)
                                 .fallback(R.drawable.ic_default_album_art)
