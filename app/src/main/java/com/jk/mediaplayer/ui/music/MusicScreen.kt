@@ -1379,10 +1379,8 @@ fun HomeSectionView(
         )
     }
     var isLoadingOnlineMix by remember { mutableStateOf(false) }
-    var onlineMixManualNonce by remember { mutableIntStateOf(0) }
-    val effectiveOnlineMixNonce = refreshSeed + onlineMixManualNonce * 7919
 
-    LaunchedEffect(hasEnabledExtensions, effectiveOnlineMixNonce) {
+    LaunchedEffect(hasEnabledExtensions, refreshSeed) {
         if (!hasEnabledExtensions) {
             onlineMixTracks = emptyList()
             return@LaunchedEffect
@@ -1398,7 +1396,7 @@ fun HomeSectionView(
             context = context,
             seedTrackIds = seedIds,
             seedQueries = tasteArtists,
-            refreshNonce = effectiveOnlineMixNonce
+            refreshNonce = refreshSeed
         )
         if (fresh.isNotEmpty()) {
             onlineMixTracks = fresh
@@ -1622,57 +1620,33 @@ fun HomeSectionView(
                         title = "Online Mix",
                         modifier = Modifier.padding(top = 24.dp, bottom = 10.dp),
                         action = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MusicRed.copy(alpha = if (isDark) 0.2f else 0.12f),
+                                border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(enabled = onlineMixTracks.isNotEmpty()) {
+                                        onPlayAllOrShuffle(onlineMixTracks, "Online Mix", false)
+                                    }
                             ) {
-                                if (isLoadingOnlineMix) {
-                                    CircularProgressIndicator(
-                                        color = MusicRed,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                } else {
-                                    IconButton(
-                                        onClick = { onlineMixManualNonce++ },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = "Refresh Online Mix",
-                                            tint = textColorSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MusicRed.copy(alpha = if (isDark) 0.2f else 0.12f),
-                                    border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f)),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable(enabled = onlineMixTracks.isNotEmpty()) {
-                                            onPlayAllOrShuffle(onlineMixTracks, "Online Mix", false)
-                                        }
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = "Play all Online Mix",
-                                            tint = MusicRed,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Play all",
-                                            color = if (isDark) Color.White else MusicRed,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Play all Online Mix",
+                                        tint = MusicRed,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Play all",
+                                        color = if (isDark) Color.White else MusicRed,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -1691,7 +1665,7 @@ fun HomeSectionView(
                             verticalAlignment = Alignment.Top,
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             pageSpacing = 16.dp,
-                            key = { pageIndex -> "onlinemix_${effectiveOnlineMixNonce}_$pageIndex" },
+                            key = { pageIndex -> "onlinemix_${refreshSeed}_$pageIndex" },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(onlineMixPagerHeight)
