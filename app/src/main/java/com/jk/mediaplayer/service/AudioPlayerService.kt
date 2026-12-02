@@ -92,6 +92,33 @@ class AudioPlayerService : Service() {
     private val _isTrackLoading = MutableStateFlow(false)
     val isTrackLoading: StateFlow<Boolean> = _isTrackLoading.asStateFlow()
 
+    // Debounced loading indicator so quick seeks (<600ms) and fast track starts (<500ms)
+    // never flash/blink the play/pause spinner; it only appears on genuine stalls/loads.
+    private var loadingSpinnerJob: kotlinx.coroutines.Job? = null
+    private var isPendingLoading: Boolean = false
+
+    private fun requestLoadingSpinner(delayMs: Long = 550L) {
+        isPendingLoading = true
+        if (_isTrackLoading.value || loadingSpinnerJob?.isActive == true) return
+        loadingSpinnerJob = scope.launch(Dispatchers.Main) {
+            delay(delayMs)
+            if (isPendingLoading) {
+                _isTrackLoading.value = true
+                val playing = playerController?.isPlaying?.value == true
+                updatePlaybackState(playing, buffering = true)
+            }
+        }
+    }
+
+    private fun clearLoadingSpinner() {
+        isPendingLoading = false
+        loadingSpinnerJob?.cancel()
+        loadingSpinnerJob = null
+        if (_isTrackLoading.value) {
+            _isTrackLoading.value = false
+        }
+    }
+
     private var pendingFallbackUrl: String? = null
     private var pendingFallbackHeaders: Map<String, String> = emptyMap()
 
@@ -146,7 +173,7 @@ class AudioPlayerService : Service() {
             onError = { msg ->
                 scope.launch(Dispatchers.Main) {
                     if (pendingFallbackUrl.isNullOrBlank()) {
-                        _isTrackLoading.value = false
+                        clearLoadingSpinner()
                         _playbackError.value = msg
                     }
                 }
@@ -160,7 +187,9 @@ class AudioPlayerService : Service() {
         scope.launch {
             playerController?.isPlaying?.collect { isPlaying ->
                 if (isPlaying) {
-                    _isTrackLoading.value = false
+                    if (playerController?.isBuffering?.value != true && extensionResolveJob?.isActive != true) {
+                        clearLoadingSpinner()
+                    }
                     acquireWakeLock()
                 } else {
                     // Release the partial wake lock when paused so the device can enter deep sleep.
@@ -178,11 +207,11 @@ class AudioPlayerService : Service() {
                 if (curTrack?.isRemoteTrack != true) return@collect
                 val playing = playerController?.isPlaying?.value == true
                 if (isBuffering) {
-                    _isTrackLoading.value = true
+                    requestLoadingSpinner(delayMs = 600L)
                 } else if (extensionResolveJob?.isActive != true) {
-                    _isTrackLoading.value = false
+                    clearLoadingSpinner()
+                    updatePlaybackState(playing, buffering = false)
                 }
-                updatePlaybackState(playing, buffering = _isTrackLoading.value)
             }
         }
 
@@ -194,14 +223,14 @@ class AudioPlayerService : Service() {
                     lastRemoteTime = -1L
                     return@collect
                 }
-                // Once time actually advances after a seek/start while playing, clear the loading spinner.
-                if (_isTrackLoading.value &&
+                // Once time actually advances after a seek/start while playing, clear any pending/visible spinner.
+                if ((isPendingLoading || _isTrackLoading.value) &&
                     extensionResolveJob?.isActive != true &&
                     playerController?.isPlaying?.value == true &&
                     playerController?.isBuffering?.value != true &&
                     t > 0L && lastRemoteTime >= 0L && t != lastRemoteTime
                 ) {
-                    _isTrackLoading.value = false
+                    clearLoadingSpinner()
                     updatePlaybackState(true, t, buffering = false)
                 }
                 lastRemoteTime = t
@@ -216,10 +245,10 @@ class AudioPlayerService : Service() {
                         val fbHeaders = pendingFallbackHeaders
                         pendingFallbackUrl = null
                         pendingFallbackHeaders = emptyMap()
-                        _isTrackLoading.value = true
+                        requestLoadingSpinner(delayMs = 500L)
                         playerController?.playMedia(fallback, Uri.parse(fallback), 0L, null, null, fbHeaders)
                     } else {
-                        _isTrackLoading.value = false
+                        clearLoadingSpinner()
                         _playbackError.value = err
                     }
                 }
@@ -573,7 +602,7 @@ class AudioPlayerService : Service() {
 
         val isExtTrack = com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(track.path)
         if (!isExtTrack) {
-            _isTrackLoading.value = false
+            clearLoadingSpinner()
             prefsManager.recordTrackPlayed(track.id)
             prefsManager.savePlaybackSession(track.id, tracks.map { it.id }, currentIndex, _playbackSource.value)
         }
@@ -589,8 +618,9 @@ class AudioPlayerService : Service() {
         if (isExtTrack) {
             // Stop previous track immediately so old audio never keeps playing while resolving.
             playerController?.stop()
-            _isTrackLoading.value = true
-            updatePlaybackState(isPlaying = false, customPosition = 0L, buffering = true)
+            clearLoadingSpinner()
+            requestLoadingSpinner(delayMs = 500L)
+            updatePlaybackState(isPlaying = false, customPosition = 0L, buffering = false)
             updateTrackMetadataAndNotification(track, isPlaying = false)
             extensionResolveJob = scope.launch(Dispatchers.IO) {
                 val resolved = com.jk.mediaplayer.extensions.MusicExtensionManager.resolveStream(
@@ -600,7 +630,7 @@ class AudioPlayerService : Service() {
                 withContext(Dispatchers.Main) {
                     if (_currentTrack.value?.id != track.id) return@withContext
                     if (resolved == null) {
-                        _isTrackLoading.value = false
+                        clearLoadingSpinner()
                         com.jk.mediaplayer.ui.common.AppToast.show("Could not load track from ${track.formatBadge}")
                         updatePlaybackState(isPlaying = false, buffering = false)
                         showNotification(track, isPlaying = false, artBitmap = currentArtBitmap)
@@ -847,7 +877,7 @@ class AudioPlayerService : Service() {
     fun seekTo(timeMs: Long) {
         val isRemote = _currentTrack.value?.isRemoteTrack == true
         if (isRemote && playerController?.isPlaying?.value == true) {
-            _isTrackLoading.value = true
+            requestLoadingSpinner(delayMs = 600L)
         }
         playerController?.seekTo(timeMs)
         updatePlaybackState(playerController?.isPlaying?.value == true, timeMs, buffering = _isTrackLoading.value)
@@ -856,7 +886,7 @@ class AudioPlayerService : Service() {
     fun seekBy(deltaMs: Long) {
         val isRemote = _currentTrack.value?.isRemoteTrack == true
         if (isRemote && playerController?.isPlaying?.value == true) {
-            _isTrackLoading.value = true
+            requestLoadingSpinner(delayMs = 600L)
         }
         playerController?.seekBy(deltaMs)
         updatePlaybackState(playerController?.isPlaying?.value == true, buffering = _isTrackLoading.value)
