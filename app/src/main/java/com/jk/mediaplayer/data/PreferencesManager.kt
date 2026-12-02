@@ -1121,6 +1121,35 @@ fun clearMetadataCache() {
         prefs.edit().putStringSet("disabled_music_extensions", current).apply()
     }
 
+    /**
+     * Records a recently played extension track's remote ID (rolling cap of 12)
+     * so extensions can personalize Home mixes without exposing user identity.
+     */
+    fun recordExtensionTrackPlayed(remoteId: String) {
+        val trimmed = remoteId.trim()
+        if (trimmed.isBlank()) return
+        val existing = getRecentExtensionTrackIds().toMutableList()
+        existing.remove(trimmed)
+        existing.add(0, trimmed)
+        val capped = existing.take(12)
+        prefs.edit().putString("recent_extension_track_ids", capped.joinToString("\n")).apply()
+    }
+
+    fun getRecentExtensionTrackIds(): List<String> {
+        val raw = prefs.getString("recent_extension_track_ids", null) ?: return emptyList()
+        return raw.split("\n").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    fun saveCachedOnlineMix(authority: String, tracksJson: String) {
+        if (authority.isBlank() || tracksJson.isBlank()) return
+        prefs.edit().putString("cached_online_mix_$authority", tracksJson).apply()
+    }
+
+    fun getCachedOnlineMix(authority: String): String? {
+        if (authority.isBlank()) return null
+        return prefs.getString("cached_online_mix_$authority", null)
+    }
+
 }
 
 data class PlaybackSession(

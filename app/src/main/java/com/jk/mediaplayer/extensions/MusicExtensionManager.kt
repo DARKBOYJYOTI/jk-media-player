@@ -35,6 +35,7 @@ object MusicExtensionManager {
     private const val METHOD_SEARCH = "search"
     private const val METHOD_RESOLVE = "resolve"
     private const val METHOD_RELATED = "related"
+    private const val METHOD_HOME_MIX = "home_mix"
 
     data class InstalledExtension(
         val packageName: String,
@@ -238,6 +239,62 @@ object MusicExtensionManager {
                 emptyList()
             }
         } ?: emptyList()
+    }
+
+    /**
+     * Loads the last cached Online Mix from enabled extensions synchronously/instantly so
+     * the Home screen renders with zero layout jump on cold start.
+     */
+    fun getCachedHomeMix(context: Context): List<AudioItem> {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return emptyList()
+        val prefs = PreferencesManager(context)
+        val merged = mutableListOf<AudioItem>()
+        for (ext in enabled) {
+            val json = prefs.getCachedOnlineMix(ext.authority) ?: continue
+            merged.addAll(parseTracksJson(json, ext))
+        }
+        return merged.distinctBy { it.path }
+    }
+
+    /**
+     * Fetches a fresh personalized Online Mix from enabled extensions using the user's
+     * recently played remote track IDs and top artist taste seeds.
+     */
+    suspend fun fetchHomeMix(
+        context: Context,
+        seedTrackIds: List<String>,
+        seedQueries: List<String>,
+        refreshNonce: Int
+    ): List<AudioItem> = withContext(Dispatchers.IO) {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return@withContext emptyList()
+        val prefs = PreferencesManager(context)
+        val merged = mutableListOf<AudioItem>()
+        for (ext in enabled) {
+            val tracks = withTimeoutOrNull(12_000L) {
+                try {
+                    val uri = Uri.parse("content://${ext.authority}")
+                    val extras = Bundle().apply {
+                        putStringArrayList("seed_ids", ArrayList(seedTrackIds))
+                        putStringArrayList("seed_queries", ArrayList(seedQueries))
+                        putInt("refresh_nonce", refreshNonce)
+                    }
+                    val res = context.contentResolver.call(uri, METHOD_HOME_MIX, null, extras)
+                        ?: return@withTimeoutOrNull emptyList()
+                    val jsonStr = res.getString("tracks_json").orEmpty()
+                    val parsed = parseTracksJson(jsonStr, ext)
+                    if (parsed.isNotEmpty()) {
+                        prefs.saveCachedOnlineMix(ext.authority, jsonStr)
+                    }
+                    parsed
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }.orEmpty()
+            merged.addAll(tracks)
+        }
+        merged.distinctBy { it.path }
     }
 
     private fun isSafeStreamUrl(url: String): Boolean {

@@ -1641,14 +1641,23 @@ fun NowPlayingSheet(
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (isDark) Color(0xFF262626) else Color(0xFFE5E7EB))
                     ) {
+                        val queueBannerArtUrl = onlineArtUrl?.takeIf { it.isNotBlank() } ?: track.onlineArtUrl?.takeIf { it.isNotBlank() }
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(if (onlineArtUrl != null) track.copy(onlineArtUrl = onlineArtUrl) else track)
-                                .crossfade(true)
-                                .error(R.drawable.ic_default_album_art)
-                                .placeholder(R.drawable.ic_default_album_art)
-                                .fallback(R.drawable.ic_default_album_art)
-                                .build(),
+                            model = remember(track.id, queueBannerArtUrl) {
+                                val b = ImageRequest.Builder(context)
+                                if (track.isRemoteTrack && !queueBannerArtUrl.isNullOrBlank()) {
+                                    b.data(queueBannerArtUrl)
+                                        .memoryCacheKey(queueBannerArtUrl)
+                                        .diskCacheKey(queueBannerArtUrl)
+                                } else {
+                                    b.data(if (queueBannerArtUrl != null) track.copy(onlineArtUrl = queueBannerArtUrl) else track)
+                                }
+                                b.crossfade(false)
+                                    .error(R.drawable.ic_default_album_art)
+                                    .placeholder(R.drawable.ic_default_album_art)
+                                    .fallback(R.drawable.ic_default_album_art)
+                                    .build()
+                            },
                             contentDescription = track.title,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop

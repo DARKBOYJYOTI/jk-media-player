@@ -597,7 +597,15 @@ fun SearchScreen(
                                 }
                             }
 
-                            val extTracksToShow = if (selectedFilter == "All") allExtensionTracks.take(6) else allExtensionTracks
+                            val hasLocalMatches = filteredTracks.isNotEmpty() ||
+                                filteredAlbums.isNotEmpty() ||
+                                filteredArtists.isNotEmpty() ||
+                                filteredFolders.isNotEmpty()
+                            val extTracksToShow = when {
+                                selectedFilter == "Online" -> allExtensionTracks
+                                !hasLocalMatches -> allExtensionTracks.take(15)
+                                else -> allExtensionTracks.take(6)
+                            }
                             itemsIndexed(extTracksToShow, key = { idx, t -> "ext_${t.id}_$idx" }) { index, track ->
                                 SearchTrackRow(
                                     track = track,

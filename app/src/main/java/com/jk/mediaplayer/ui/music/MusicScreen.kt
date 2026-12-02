@@ -1367,6 +1367,48 @@ fun HomeSectionView(
     val quickPickChunks = remember(quickPickTracks) { quickPickTracks.chunked(4) }
     val quickPickPagerState = rememberPagerState(pageCount = { quickPickChunks.size })
 
+    // Personalized Online Mix from enabled music extensions (hidden when no extension is enabled).
+    val prefsManager = remember { PreferencesManager(context) }
+    val hasEnabledExtensions = remember(refreshSeed) {
+        com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context).isNotEmpty()
+    }
+    var onlineMixTracks by remember(hasEnabledExtensions) {
+        mutableStateOf(
+            if (hasEnabledExtensions) com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedHomeMix(context)
+            else emptyList()
+        )
+    }
+    var isLoadingOnlineMix by remember { mutableStateOf(false) }
+    var onlineMixManualNonce by remember { mutableIntStateOf(0) }
+    val effectiveOnlineMixNonce = refreshSeed + onlineMixManualNonce * 7919
+
+    LaunchedEffect(hasEnabledExtensions, effectiveOnlineMixNonce) {
+        if (!hasEnabledExtensions) {
+            onlineMixTracks = emptyList()
+            return@LaunchedEffect
+        }
+        isLoadingOnlineMix = true
+        val seedIds = prefsManager.getRecentExtensionTrackIds()
+        val tasteArtists = (topArtists.map { it.name } + artists.take(6).map { it.name })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != "<unknown>" && !it.equals("Unknown Artist", ignoreCase = true) }
+            .distinct()
+            .take(6)
+        val fresh = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchHomeMix(
+            context = context,
+            seedTrackIds = seedIds,
+            seedQueries = tasteArtists,
+            refreshNonce = effectiveOnlineMixNonce
+        )
+        if (fresh.isNotEmpty()) {
+            onlineMixTracks = fresh
+        }
+        isLoadingOnlineMix = false
+    }
+
+    val onlineMixChunks = remember(onlineMixTracks) { onlineMixTracks.chunked(4) }
+    val onlineMixPagerState = rememberPagerState(pageCount = { onlineMixChunks.size })
+
     // Pre-warm the first visible page of every Home shelf (Quick Picks, Albums, Artists) with
     // exact memory cache keys and RGB_565 so scrolling down hits RAM immediately.
     val prewarmLoader = context.imageLoader
@@ -1434,6 +1476,9 @@ fun HomeSectionView(
                 if (quickPickPagerState.pageCount > 0) quickPickPagerState.scrollToPage(0)
             } catch (_: Exception) {}
             try {
+                if (onlineMixPagerState.pageCount > 0) onlineMixPagerState.scrollToPage(0)
+            } catch (_: Exception) {}
+            try {
                 if (recentlyAddedAlbumsPagerState.pageCount > 0) recentlyAddedAlbumsPagerState.scrollToPage(0)
             } catch (_: Exception) {}
             try {
@@ -1465,7 +1510,7 @@ fun HomeSectionView(
                         )
                     }
                 }
-            } else if (tracks.isEmpty()) {
+            } else if (tracks.isEmpty() && !hasEnabledExtensions) {
                 item {
                     MusicEmptyState(
                         title = "No Music Found",
@@ -1477,7 +1522,8 @@ fun HomeSectionView(
                     )
                 }
             } else {
-                // 1. "Quick Picks" Clean Section Header
+                // 1. "Quick Picks" Clean Section Header (offline library)
+                if (quickPickTracks.isNotEmpty()) {
                 item(key = "home_quick_picks_header", contentType = "home_section_header") {
                     HomeSectionHeader(
                         title = "Quick Picks",
@@ -1563,6 +1609,113 @@ fun HomeSectionView(
                                 onDeleteTrack = onDeleteTrack,
                                 onBlacklistTrack = onBlacklistTrack
                             )
+                        }
+                    }
+                }
+            }
+            }
+
+            // 1b. Personalized "Online Mix" (Metrolist-style 4-row snapping pager, shown only when an extension is enabled)
+            if (hasEnabledExtensions && (onlineMixTracks.isNotEmpty() || isLoadingOnlineMix)) {
+                item(key = "home_online_mix_header", contentType = "home_section_header") {
+                    HomeSectionHeader(
+                        title = "Online Mix",
+                        modifier = Modifier.padding(top = 24.dp, bottom = 10.dp),
+                        action = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isLoadingOnlineMix) {
+                                    CircularProgressIndicator(
+                                        color = MusicRed,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    IconButton(
+                                        onClick = { onlineMixManualNonce++ },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "Refresh Online Mix",
+                                            tint = textColorSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MusicRed.copy(alpha = if (isDark) 0.2f else 0.12f),
+                                    border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable(enabled = onlineMixTracks.isNotEmpty()) {
+                                            onPlayAllOrShuffle(onlineMixTracks, "Online Mix", false)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Play all Online Mix",
+                                            tint = MusicRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Play all",
+                                            color = if (isDark) Color.White else MusicRed,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (onlineMixChunks.isNotEmpty()) {
+                    item(key = "home_online_mix_pager", contentType = "home_quick_picks_pager") {
+                        val onlineMixMaxRows = remember(onlineMixChunks) {
+                            (onlineMixChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
+                        }
+                        val onlineMixPagerHeight = (onlineMixMaxRows * 64 + 2).dp
+                        HorizontalPager(
+                            state = onlineMixPagerState,
+                            beyondViewportPageCount = 0,
+                            verticalAlignment = Alignment.Top,
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            pageSpacing = 16.dp,
+                            key = { pageIndex -> "onlinemix_${effectiveOnlineMixNonce}_$pageIndex" },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(onlineMixPagerHeight)
+                        ) { pageIndex ->
+                            val chunk = onlineMixChunks.getOrNull(pageIndex).orEmpty()
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                chunk.forEach { track ->
+                                    QuickPickTrackRow(
+                                        track = track,
+                                        isPlayingThis = track.id == currentTrack?.id,
+                                        isPlaying = isPlaying,
+                                        onClick = { onTrackClick(listOf(track), 0, "Online Mix") },
+                                        onPlayNext = onPlayNext,
+                                        onAddToQueue = onAddToQueue,
+                                        onGoToAlbum = {},
+                                        onGoToArtist = {},
+                                        onShowDetails = onShowDetails,
+                                        onOpenTagEditor = onOpenTagEditor,
+                                        onOpenRingtoneCutter = onOpenRingtoneCutter,
+                                        onDeleteTrack = onDeleteTrack,
+                                        onBlacklistTrack = onBlacklistTrack
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -2483,9 +2636,19 @@ fun QuickPickTrackRow(
     }
 
     val imageRequest = remember(track.id, track.onlineArtUrl) {
-        ImageRequest.Builder(context)
-            .data(track)
-            .memoryCacheKey("track_${track.id}")
+        val builder = ImageRequest.Builder(context)
+        val remoteUrl = track.onlineArtUrl?.takeIf { it.isNotBlank() }
+        if (track.isRemoteTrack && remoteUrl != null) {
+            builder
+                .data(remoteUrl)
+                .memoryCacheKey(remoteUrl)
+                .diskCacheKey(remoteUrl)
+        } else {
+            builder
+                .data(track)
+                .memoryCacheKey("track_${track.id}")
+        }
+        builder
             .size(160)
             .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
             .crossfade(false)
