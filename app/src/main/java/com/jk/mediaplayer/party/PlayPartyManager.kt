@@ -128,7 +128,8 @@ data class RemotePartyControl(
     val serverTimeMs: Long,
     val estimatedOffsetMs: Long,
     val trackId: Long,
-    val forceSeek: Boolean = false
+    val forceSeek: Boolean = false,
+    val hostSeekLatencyMs: Long = 100L
 )
 
 /**
@@ -147,6 +148,7 @@ object PlayPartyManager {
     private const val WARM_BARRIER_TIMEOUT_MS = 900L
     private const val SCHEDULED_START_LEAD_MS = 240L
     private const val WARM_SYNC_LEAD_MS = 160L
+    private const val SEEK_BROADCAST_DEBOUNCE_MS = 90L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -181,6 +183,9 @@ object PlayPartyManager {
     @Volatile private var lastHostPrepareJson: JSONObject? = null
     private var hostStateProvider: (() -> Triple<AudioItem?, Boolean, Long>)? = null
     private var hostVolumeProvider: (() -> PartyVolumeState)? = null
+    @Volatile var hostSeekSettlingProvider: (() -> Boolean)? = null
+    @Volatile var hostSeekLatencyProvider: (() -> Long)? = null
+    private var seekBroadcastJob: Job? = null
 
     // Ready-barrier & warm-start barrier tracking on Host
     @Volatile private var activePrepareId: String = ""
@@ -434,13 +439,37 @@ object PlayPartyManager {
     fun broadcastHostControl(trackId: Long, isPlaying: Boolean, positionMs: Long, forceSeek: Boolean = false) {
         if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty()) return
         lastFastSyncBoostMs = System.currentTimeMillis()
+        if (forceSeek) {
+            // Scrubbing fires many seeks: coalesce (latest wins) and re-stamp with send time,
+            // so guests do one clean seek instead of a glitchy burst.
+            val t0 = System.currentTimeMillis()
+            seekBroadcastJob?.cancel()
+            seekBroadcastJob = scope.launch {
+                delay(SEEK_BROADCAST_DEBOUNCE_MS)
+                val sendAt = System.currentTimeMillis()
+                val adj = if (isPlaying) (sendAt - t0) else 0L
+                val seekJson = JSONObject()
+                    .put("type", "control")
+                    .put("id", trackId)
+                    .put("isPlaying", isPlaying)
+                    .put("positionMs", (positionMs + adj).coerceAtLeast(0L))
+                    .put("serverTimeMs", sendAt)
+                    .put("forceSeek", true)
+                    .put("seekLat", hostSeekLatencyProvider?.invoke() ?: 100L)
+                broadcastJsonToGuests(seekJson)
+            }
+            return
+        }
+        // Play/pause supersedes a pending seek: its position is already in this message.
+        seekBroadcastJob?.cancel()
+        seekBroadcastJob = null
         val json = JSONObject()
             .put("type", "control")
             .put("id", trackId)
             .put("isPlaying", isPlaying)
             .put("positionMs", positionMs.coerceAtLeast(0L))
             .put("serverTimeMs", System.currentTimeMillis())
-            .put("forceSeek", forceSeek)
+            .put("forceSeek", false)
         scope.launch { broadcastJsonToGuests(json) }
     }
 
@@ -852,7 +881,9 @@ object PlayPartyManager {
             val isFastWindow = (System.currentTimeMillis() - lastFastSyncBoostMs) < 5_000L
             delay(if (isFastWindow) 1_000L else 2_500L)
             if (guestsMap.isEmpty()) continue
-            val live = withContext(Dispatchers.Main) { hostStateProvider?.invoke() } ?: continue
+            val live = withContext(Dispatchers.Main) {
+                if (hostSeekSettlingProvider?.invoke() == true) null else hostStateProvider?.invoke()
+            } ?: continue
             val track = live.first ?: continue
             val tick = JSONObject()
                 .put("type", "control")
@@ -1249,7 +1280,8 @@ object PlayPartyManager {
                             positionMs = msg.optLong("positionMs", 0L),
                             serverTimeMs = msg.optLong("serverTimeMs", System.currentTimeMillis()),
                             estimatedOffsetMs = guestClockOffsetMs,
-                            forceSeek = msg.optBoolean("forceSeek", false)
+                            forceSeek = msg.optBoolean("forceSeek", false),
+                            hostSeekLatencyMs = msg.optLong("seekLat", 100L)
                         )
                         withContext(Dispatchers.Main) {
                             onRemoteControl?.invoke(ctrl)

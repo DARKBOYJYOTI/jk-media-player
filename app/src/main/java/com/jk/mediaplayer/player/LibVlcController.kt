@@ -94,6 +94,11 @@ class LibVlcController(
 
     private var pendingResumePositionMs: Long = 0L
     private var pendingSeekTargetMs: Long? = null
+    // Seek latency tracking for Play Party: VLC setTime() is async, audio reappears later.
+    @Volatile private var lastSeekIssuedRt: Long = 0L
+    @Volatile private var seekMeasureRt: Long = 0L
+    @Volatile private var seekMeasureTarget: Long = 0L
+    @Volatile private var seekLatencyEmaMs: Long = 0L
     private var pendingSeekStartedAtMs: Long = 0L
     private var lastTimeChangedPosMs: Long = -1L
     private var lastTimeChangedAtRealtimeMs: Long = 0L
@@ -221,6 +226,12 @@ class LibVlcController(
                     _isBuffering.value = false
                     lastTimeChangedPosMs = pos
                     lastTimeChangedAtRealtimeMs = nowRt
+                    val measureAt = seekMeasureRt
+                    if (measureAt > 0L && kotlin.math.abs(pos - seekMeasureTarget) < 700L) {
+                        val lat = (nowRt - measureAt).coerceIn(0L, 800L)
+                        seekLatencyEmaMs = if (seekLatencyEmaMs == 0L) lat else (seekLatencyEmaMs * 2L + lat) / 3L
+                        seekMeasureRt = 0L
+                    }
                     if (wasFirstFrame) {
                         onFirstAudioTick?.invoke()
                     }
@@ -1182,12 +1193,31 @@ class LibVlcController(
 
     fun seekTo(timeMs: Long) {
         val target = timeMs.coerceAtLeast(0L)
+        val nowRt = SystemClock.elapsedRealtime()
+        lastSeekIssuedRt = nowRt
+        // Only big jumps give a clean latency sample (old vs new position is distinguishable).
+        val fromPos = currentPositionMs()
+        seekMeasureRt = if (kotlin.math.abs(target - fromPos) > 1500L && mediaPlayer?.isPlaying == true) nowRt else 0L
+        seekMeasureTarget = target
         pendingSeekTargetMs = target
-        pendingSeekStartedAtMs = SystemClock.elapsedRealtime()
+        pendingSeekStartedAtMs = nowRt
         lastTimeChangedPosMs = -1L
         lastTimeChangedAtRealtimeMs = 0L
         mediaPlayer?.time = target
         _currentTime.value = target
+    }
+
+    /** True while a recent seek has not settled yet: position reads are not trustworthy. */
+    fun isSeekSettling(): Boolean {
+        val issued = lastSeekIssuedRt
+        if (issued <= 0L) return false
+        return SystemClock.elapsedRealtime() - issued < (seekLatencyMs() + 450L)
+    }
+
+    /** Smoothed time from seekTo() until audio is heard at the new spot (default 100 ms). */
+    fun seekLatencyMs(): Long {
+        val v = seekLatencyEmaMs
+        return if (v > 0L) v.coerceIn(20L, 600L) else 100L
     }
 
     /** Clears the cached position/duration when a new track is loaded. */

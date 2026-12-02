@@ -244,6 +244,8 @@ class AudioPlayerService : Service() {
             }
             volumeReceiverRegistered = true
         } catch (_: Exception) {}
+        com.jk.mediaplayer.party.PlayPartyManager.hostSeekSettlingProvider = { playerController?.isSeekSettling() == true }
+        com.jk.mediaplayer.party.PlayPartyManager.hostSeekLatencyProvider = { playerController?.seekLatencyMs() ?: 100L }
         com.jk.mediaplayer.party.PlayPartyManager.attachServiceCallbacks(
             context = this,
             hostProvider = {
@@ -1331,6 +1333,9 @@ class AudioPlayerService : Service() {
         }
     }
 
+    private var guestDriftStreak: Int = 0
+    private var guestLastDrift: Long = 0L
+
     private fun handleGuestControl(ctrl: com.jk.mediaplayer.party.RemotePartyControl) {
         if (ctrl.trackId != activeGuestTrackId ||
             partyPrepareJob?.isActive == true ||
@@ -1344,11 +1349,13 @@ class AudioPlayerService : Service() {
         val currentlyPlaying = playerController?.isPlaying?.value == true
 
         val now = System.currentTimeMillis()
+        val guestLat = playerController?.seekLatencyMs() ?: 100L
 
         if (ctrl.isPlaying && !currentlyPlaying) {
             // Resume: seek while paused to host's live position, then play. No blind play().
             requestAudioFocus()
             lastGuestSyncSeekMs = now
+            guestDriftStreak = 0
             playerController?.seekTo(targetPos)
             playerController?.play()
             return
@@ -1357,14 +1364,17 @@ class AudioPlayerService : Service() {
             // Pause: hard pause, no fade, so guest stops on same beat as host.
             playerController?.pause(immediate = true)
             lastGuestSyncSeekMs = now
+            guestDriftStreak = 0
             playerController?.seekTo(ctrl.positionMs.coerceAtLeast(0L))
             return
         }
         if (!ctrl.isPlaying) {
-            // Both paused: keep position locked to host.
+            // Both paused: keep position locked to host (host seek while paused always applies).
             val curPos = playerController?.exactPositionMs() ?: 0L
-            if (kotlin.math.abs(curPos - ctrl.positionMs) > PARTY_PAUSED_DRIFT_MS &&
-                (now - lastGuestSyncSeekMs) >= PARTY_SYNC_SEEK_INTERVAL_MS
+            if (ctrl.forceSeek ||
+                (kotlin.math.abs(curPos - ctrl.positionMs) > PARTY_PAUSED_DRIFT_MS &&
+                    (now - lastGuestSyncSeekMs) >= PARTY_SYNC_SEEK_INTERVAL_MS &&
+                    playerController?.isSeekSettling() != true)
             ) {
                 lastGuestSyncSeekMs = now
                 playerController?.seekTo(ctrl.positionMs.coerceAtLeast(0L))
@@ -1375,15 +1385,36 @@ class AudioPlayerService : Service() {
         if (ctrl.forceSeek) {
             restorePartyWarmVolume()
             lastGuestSyncSeekMs = now
-            playerController?.seekTo(targetPos)
+            guestDriftStreak = 0
+            // Host and guest both lose seek-latency before audio returns; cancel the difference.
+            val bias = (guestLat - ctrl.hostSeekLatencyMs).coerceIn(-300L, 500L)
+            playerController?.seekTo((targetPos + bias).coerceAtLeast(0L))
             return
         }
 
+        // Position reads are not trustworthy while a seek is still settling.
+        if (playerController?.isSeekSettling() == true) {
+            guestDriftStreak = 0
+            return
+        }
         val curPos = playerController?.exactPositionMs() ?: 0L
-        val absDrift = kotlin.math.abs(targetPos - curPos)
-        if (absDrift > PARTY_DRIFT_THRESHOLD_MS && (now - lastGuestSyncSeekMs) >= PARTY_SYNC_SEEK_INTERVAL_MS) {
-            lastGuestSyncSeekMs = now
-            playerController?.seekTo(targetPos)
+        val drift = targetPos - curPos
+        if (kotlin.math.abs(drift) > PARTY_DRIFT_THRESHOLD_MS && (now - lastGuestSyncSeekMs) >= PARTY_SYNC_SEEK_INTERVAL_MS) {
+            // Seek only when the same drift shows up on two ticks in a row (rejects jitter).
+            val consistent = guestDriftStreak > 0 &&
+                (drift > 0L) == (guestLastDrift > 0L) &&
+                kotlin.math.abs(drift - guestLastDrift) < 50L
+            if (consistent) {
+                guestDriftStreak = 0
+                lastGuestSyncSeekMs = now
+                // Audio returns after seek latency: aim that far ahead.
+                playerController?.seekTo((targetPos + guestLat).coerceAtLeast(0L))
+            } else {
+                guestDriftStreak = 1
+                guestLastDrift = drift
+            }
+        } else {
+            guestDriftStreak = 0
         }
     }
 
@@ -1837,7 +1868,7 @@ class AudioPlayerService : Service() {
     companion object {
         private const val PARTY_DRIFT_THRESHOLD_MS = 60L
         private const val PARTY_PAUSED_DRIFT_MS = 20L
-        private const val PARTY_SYNC_SEEK_INTERVAL_MS = 800L
+        private const val PARTY_SYNC_SEEK_INTERVAL_MS = 1_500L
         @Volatile
         var instance: AudioPlayerService? = null
             private set
