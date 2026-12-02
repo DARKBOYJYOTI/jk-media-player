@@ -254,6 +254,7 @@ object PlayPartyManager {
         volumeProvider: () -> PartyVolumeState,
         onPrepare: (RemotePartyPrepare) -> Unit,
         onPlayAt: (RemotePartyPlayAt) -> Unit,
+        onSyncStart: (RemotePartyPlayAt) -> Unit,
         onControl: (RemotePartyControl) -> Unit,
         onVolume: (PartyVolumeState) -> Unit,
         onPartyClosedForGuest: (String) -> Unit
@@ -263,6 +264,7 @@ object PlayPartyManager {
         hostVolumeProvider = volumeProvider
         onRemotePrepare = onPrepare
         onRemotePlayAt = onPlayAt
+        onRemoteSyncStart = onSyncStart
         onRemoteControl = onControl
         onRemoteVolume = onVolume
         onGuestEnded = onPartyClosedForGuest
