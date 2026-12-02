@@ -152,10 +152,9 @@ class LibVlcController(
                 val currentVol = mediaPlayer?.volume ?: -1
                 val rampRunning = volumeRampJob?.isActive == true
                 if (!rampRunning && !isPausedAtZeroVolume && currentVol >= 0 && currentVol != lastRequestedVolume) {
-                    // Ignore libVLC's -1 sentinel before the AudioTrack is ready, and do not snap
-                    // the level while a fade ramp is running; writing volume on the first PCM
-                    // frame causes an audible speaker click.
-                    if (kotlin.math.abs(currentVol - lastRequestedVolume) > 20) {
+                    // Enforce mute immediately when requested (e.g. silent Play Party warm-up),
+                    // otherwise ignore small deltas on the first PCM frame to prevent clicks.
+                    if (lastRequestedVolume == 0 || kotlin.math.abs(currentVol - lastRequestedVolume) > 20) {
                         mediaPlayer?.volume = lastRequestedVolume
                     }
                 }

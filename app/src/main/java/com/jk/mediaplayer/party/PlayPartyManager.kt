@@ -144,9 +144,9 @@ object PlayPartyManager {
     private const val NSD_TYPE = "_jkparty._tcp."
     private const val ROOM_STALE_MS = 6_000L
     private const val READY_BARRIER_TIMEOUT_MS = 5_500L
-    private const val WARM_BARRIER_TIMEOUT_MS = 2_500L
-    private const val SCHEDULED_START_LEAD_MS = 280L
-    private const val WARM_SYNC_LEAD_MS = 180L
+    private const val WARM_BARRIER_TIMEOUT_MS = 900L
+    private const val SCHEDULED_START_LEAD_MS = 240L
+    private const val WARM_SYNC_LEAD_MS = 160L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

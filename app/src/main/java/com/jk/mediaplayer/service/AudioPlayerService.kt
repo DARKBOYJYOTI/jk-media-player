@@ -509,7 +509,9 @@ class AudioPlayerService : Service() {
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
-                playerController?.rampVolume(vlcVolume.value, 80L)
+                if (!partyWarmMuted) {
+                    playerController?.rampVolume(vlcVolume.value, 80L)
+                }
                 if (resumeOnFocusGain) {
                     resumeOnFocusGain = false
                     playerController?.play()
@@ -822,14 +824,24 @@ class AudioPlayerService : Service() {
                                     headers,
                                     audioOnly = true
                                 )
-                                kotlinx.coroutines.withTimeoutOrNull(2_400L) { warmDef.await() }
+                                val warmed = kotlinx.coroutines.withTimeoutOrNull(1_200L) { warmDef.await() } != null
                                 if (_currentTrack.value?.id != updatedTrack.id) return@launch
-                                val syncAt = com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, 0L)
-                                val syncWait = (syncAt - System.currentTimeMillis()).coerceIn(0L, 1_500L)
-                                if (syncWait > 0L) delay(syncWait)
-                                if (_currentTrack.value?.id == updatedTrack.id) {
-                                    playerController?.seekTo(0L)
+                                val hostPosNow = playerController?.exactPositionMs() ?: 0L
+                                if (warmed && hostPosNow < 1_500L) {
+                                    val syncAt = com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, 0L)
+                                    val syncWait = (syncAt - System.currentTimeMillis()).coerceIn(0L, 1_000L)
+                                    if (syncWait > 0L) delay(syncWait)
+                                    if (_currentTrack.value?.id == updatedTrack.id) {
+                                        val finalPos = playerController?.exactPositionMs() ?: 0L
+                                        if (finalPos < 1_800L) {
+                                            playerController?.seekTo(0L)
+                                        }
+                                        restorePartyWarmVolume()
+                                    }
+                                } else {
+                                    // Stream took >1.2s to buffer: unmute without restarting to 0:00
                                     restorePartyWarmVolume()
+                                    com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, hostPosNow)
                                 }
                             } finally {
                                 hostFirstAudioDeferred = null
@@ -878,14 +890,23 @@ class AudioPlayerService : Service() {
                         audioOnly = true
                     )
                     updateTrackMetadataAndNotification(track, isPlaying = true)
-                    kotlinx.coroutines.withTimeoutOrNull(2_000L) { warmDef.await() }
+                    val warmed = kotlinx.coroutines.withTimeoutOrNull(1_200L) { warmDef.await() } != null
                     if (_currentTrack.value?.id != track.id) return@launch
-                    val syncAt = com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, 0L)
-                    val syncWait = (syncAt - System.currentTimeMillis()).coerceIn(0L, 1_500L)
-                    if (syncWait > 0L) delay(syncWait)
-                    if (_currentTrack.value?.id == track.id) {
-                        playerController?.seekTo(0L)
+                    val hostPosNow = playerController?.exactPositionMs() ?: 0L
+                    if (warmed && hostPosNow < 1_500L) {
+                        val syncAt = com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, 0L)
+                        val syncWait = (syncAt - System.currentTimeMillis()).coerceIn(0L, 1_000L)
+                        if (syncWait > 0L) delay(syncWait)
+                        if (_currentTrack.value?.id == track.id) {
+                            val finalPos = playerController?.exactPositionMs() ?: 0L
+                            if (finalPos < 1_800L) {
+                                playerController?.seekTo(0L)
+                            }
+                            restorePartyWarmVolume()
+                        }
+                    } else {
                         restorePartyWarmVolume()
+                        com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, hostPosNow)
                     }
                 } finally {
                     hostFirstAudioDeferred = null
@@ -1274,7 +1295,7 @@ class AudioPlayerService : Service() {
             // Safety fallback: restore volume automatically if an older Host doesn't send sync_start.
             partyWarmFallbackJob?.cancel()
             partyWarmFallbackJob = scope.launch {
-                delay(2_800L)
+                delay(1_800L)
                 restorePartyWarmVolume()
             }
         }
@@ -1288,11 +1309,21 @@ class AudioPlayerService : Service() {
         partyPlayAtJob = scope.launch {
             try {
                 val localTargetMs = syncStart.startAtServerMs - syncStart.estimatedOffsetMs
-                val waitMs = (localTargetMs - System.currentTimeMillis()).coerceIn(0L, 1_500L)
+                val waitMs = (localTargetMs - System.currentTimeMillis()).coerceIn(0L, 1_000L)
                 if (waitMs > 0L) delay(waitMs)
                 if (activeGuestPrepareId != syncStart.prepareId) return@launch
-                lastGuestSyncSeekMs = System.currentTimeMillis()
-                playerController?.seekTo(syncStart.positionMs)
+                val curPos = playerController?.exactPositionMs() ?: 0L
+                val targetSeek = if (syncStart.positionMs > 0L) {
+                    val elapsed = ((System.currentTimeMillis() + syncStart.estimatedOffsetMs) - syncStart.startAtServerMs).coerceAtLeast(0L)
+                    syncStart.positionMs + elapsed
+                } else {
+                    0L
+                }
+                // Never yank an already-audible song back to 0:00 if it has already played > 2.2s
+                if (targetSeek > 0L || partyWarmMuted || curPos < 2_200L) {
+                    lastGuestSyncSeekMs = System.currentTimeMillis()
+                    playerController?.seekTo(targetSeek)
+                }
                 restorePartyWarmVolume()
             } finally {
                 restorePartyWarmVolume()
@@ -1301,7 +1332,11 @@ class AudioPlayerService : Service() {
     }
 
     private fun handleGuestControl(ctrl: com.jk.mediaplayer.party.RemotePartyControl) {
-        if (ctrl.trackId != activeGuestTrackId || partyPrepareJob?.isActive == true || partyPlayAtJob?.isActive == true) return
+        if (ctrl.trackId != activeGuestTrackId ||
+            partyPrepareJob?.isActive == true ||
+            partyPlayAtJob?.isActive == true ||
+            (partyWarmMuted && !ctrl.forceSeek)
+        ) return
         val elapsedMs = if (ctrl.isPlaying) {
             ((System.currentTimeMillis() + ctrl.estimatedOffsetMs) - ctrl.serverTimeMs).coerceAtLeast(0L)
         } else 0L
