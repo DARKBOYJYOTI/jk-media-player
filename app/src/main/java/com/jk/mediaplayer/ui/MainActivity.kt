@@ -197,7 +197,6 @@ class MainActivity : ComponentActivity() {
         if (forwardToVideoPlayerIfBackgroundRunning(intent)) return
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         prefsManager = PreferencesManager(this)
-        com.jk.mediaplayer.party.PlayPartyManager.syncFeatureEnabledFromPrefs(this)
 
         enableEdgeToEdge(
             statusBarStyle = androidx.activity.SystemBarStyle.auto(
@@ -618,7 +617,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         if (isFinishing) {
-            com.jk.mediaplayer.party.PlayPartyManager.setFeatureEnabled(this, false)
+            com.jk.mediaplayer.party.PlayPartyManager.stopParty()
         }
         if (isServiceBound) {
             unbindService(serviceConnection)
@@ -677,6 +676,7 @@ fun MusicAppRoot(
     var showSettingsScreen by remember { mutableStateOf(false) }
     var isSearchOpen by remember { mutableStateOf(false) }
     var isSheetDragBlocked by remember { mutableStateOf(false) }
+    var pendingGuestDisconnectPlay by remember { mutableStateOf<Triple<List<AudioItem>, Int, String?>?>(null) }
     val volumeBarBoundsState = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val volumeBarLocalBoundsState = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val restoredLibrary = remember {
@@ -882,11 +882,16 @@ fun MusicAppRoot(
                         settlePlayer(expand = true)
                     },
                     onTrackClick = { playlist, index, source ->
-                        onPlayTrackRequest(playlist, index, source)
-                        isPlayerPrewarmed = true
-                        // Playing a song opens the full player; the search screen stays underneath
-                        // and comes back when the sheet is collapsed.
-                        settlePlayer(expand = true)
+                        val partySnap = com.jk.mediaplayer.party.PlayPartyManager.partyState.value
+                        if (partySnap.role == com.jk.mediaplayer.party.PartyRole.GUEST) {
+                            pendingGuestDisconnectPlay = Triple(playlist, index, source)
+                        } else {
+                            onPlayTrackRequest(playlist, index, source)
+                            isPlayerPrewarmed = true
+                            // Playing a song opens the full player; the search screen stays underneath
+                            // and comes back when the sheet is collapsed.
+                            settlePlayer(expand = true)
+                        }
                     },
                     onPlayNext = { track ->
                         audioService?.playNextInQueue(track)
@@ -958,19 +963,25 @@ fun MusicAppRoot(
                         val bar = volumeBarLocalBoundsState.value
                         val target = artTargetRect
                         if (bar == null || target == null) {
-                            // Single continuous ramp: no direction-dependent branch, so a drag that
-                            // starts downwards cannot snap the bar to a new alpha in one frame.
-                            return ((progress - 0.6f) / 0.25f).coerceIn(0f, 1f)
+                            return ((progress - 0.65f) / 0.30f).coerceIn(0f, 1f)
                         }
                         val startY = with(density) { 8.dp.toPx() }
                         val heroTop = startY + (target.top - startY) * progress
                         val gap = with(density) { 8.dp.toPx() }
-                        // Constant fade window: switching this value on isPlayerCollapsing made the
-                        // alpha jump ~0.8 in one frame the moment a collapse drag began.
                         val fadeStart = with(density) { 16.dp.toPx() }
                         val fadeRange = with(density) { 52.dp.toPx() }
+                        val clearanceAt95 = (startY + (target.top - startY) * 0.95f) - bar.bottom - gap
+                        val maxRange = (clearanceAt95 - fadeStart).coerceAtLeast(0f)
+                        if (maxRange < with(density) { 12.dp.toPx() }) {
+                            // Short screens (e.g. 1600x720) have tight vertical clearance between
+                            // the volume bar and artwork, so fall back to a smooth progress ramp
+                            // that hits 1.0f continuously at 0.95f without snapping.
+                            return ((progress - 0.70f) / 0.25f).coerceIn(0f, 1f)
+                        }
+                        val actualRange = minOf(fadeRange, maxRange)
+                        val actualStart = clearanceAt95 - actualRange
                         val clearance = heroTop - bar.bottom - gap
-                        return ((clearance - fadeStart) / fadeRange).coerceIn(0f, 1f)
+                        return ((clearance - actualStart) / actualRange).coerceIn(0f, 1f)
                     }
                     // The player window stays composed on the search screen too: a song keeps
                     // living in the mini card while the user browses, exactly like the music app.
@@ -1433,6 +1444,39 @@ fun MusicAppRoot(
                     dismissButton = {
                         TextButton(onClick = { com.jk.mediaplayer.party.PlayPartyManager.kickGuest(alert.guestId) }) {
                             Text("Remove Guest", color = Color(0xFFFF5252))
+                        }
+                    }
+                )
+            }
+
+            pendingGuestDisconnectPlay?.let { (pl, idx, src) ->
+                val hostLabel = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.hostName
+                    .takeIf { it.isNotBlank() }?.let { "$it's Play Party" } ?: "Play Party"
+                val songTitle = pl.getOrNull(idx)?.title ?: "this song"
+                AlertDialog(
+                    onDismissRequest = { pendingGuestDisconnectPlay = null },
+                    shape = RoundedCornerShape(20.dp),
+                    title = { Text("Connected to Play Party", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Text(
+                            "You are connected to $hostLabel. Disconnect from the party and play '$songTitle'?",
+                            fontSize = 14.sp
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pendingGuestDisconnectPlay = null
+                            com.jk.mediaplayer.party.PlayPartyManager.stopParty()
+                            onPlayTrackRequest(pl, idx, src)
+                            isPlayerPrewarmed = true
+                            settlePlayer(expand = true)
+                        }) {
+                            Text("Yes", color = MusicRed, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingGuestDisconnectPlay = null }) {
+                            Text("No")
                         }
                     }
                 )

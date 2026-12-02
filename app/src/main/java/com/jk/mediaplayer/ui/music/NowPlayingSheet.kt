@@ -206,6 +206,8 @@ fun NowPlayingSheet(
 ) {
     val context = LocalContext.current
     val prefsManager = remember { com.jk.mediaplayer.data.PreferencesManager(context) }
+    val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
+    val isPartyGuest = partyState.role == com.jk.mediaplayer.party.PartyRole.GUEST
     var showLyrics by remember { mutableStateOf(false) }
     val isLiked = isFavorite
     var isDisliked by remember { mutableStateOf(false) }
@@ -730,9 +732,7 @@ fun NowPlayingSheet(
                                 shareTrack(context, track)
                             }
                         )
-                        val isPartyEnabled by com.jk.mediaplayer.party.PlayPartyManager.isFeatureEnabled.collectAsState()
-                        val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
-                        if (isPartyEnabled && partyState.role != com.jk.mediaplayer.party.PartyRole.GUEST) {
+                        if (!isPartyGuest) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -993,7 +993,7 @@ fun NowPlayingSheet(
                         contentPadding = PaddingValues(0.dp),
                         pageSpacing = 16.dp,
                         beyondViewportPageCount = 1,
-                        userScrollEnabled = effectivePlaylist.size > 1,
+                        userScrollEnabled = effectivePlaylist.size > 1 && !isPartyGuest,
                         key = { page ->
                             val index = trackIndexForPage(page)
                             val sentinel = wrapsQueue && (page == 0 || page == pagerPageCount - 1)
@@ -1003,7 +1003,7 @@ fun NowPlayingSheet(
                             .fillMaxSize()
                             .nestedScroll(edgeSwipeConnection)
                             .then(
-                                if (effectivePlaylist.size <= 1) {
+                                if (effectivePlaylist.size <= 1 && !isPartyGuest) {
                                     Modifier.pointerInput(effectivePlaylist.size, repeatMode, swipeThresholdPx) {
                                         var totalDragX = 0f
                                         detectHorizontalDragGestures(
@@ -1411,7 +1411,7 @@ fun NowPlayingSheet(
                 totalDurationMs = safeTotal,
                 onSeekTo = onSeekTo,
                 isDark = isDark,
-                enabled = !isLoading,
+                enabled = !isLoading && !isPartyGuest,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)
@@ -1420,6 +1420,7 @@ fun NowPlayingSheet(
             Spacer(modifier = Modifier.height(10.dp))
 
             // Main Playback Controls
+            val guestControlAlpha = if (isPartyGuest) 0.35f else 1f
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1431,7 +1432,10 @@ fun NowPlayingSheet(
 
                 IconButton(
                     onClick = onToggleShuffle,
-                    modifier = Modifier.clip(CircleShape)
+                    enabled = !isPartyGuest,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .graphicsLayer { alpha = guestControlAlpha }
                 ) {
                     Icon(
                         imageVector = Icons.Default.Shuffle,
@@ -1452,14 +1456,15 @@ fun NowPlayingSheet(
                     imageVector = Icons.Default.SkipPrevious,
                     contentDescription = "Previous",
                     iconSize = 36.dp,
-                    enabled = true,
-                    tint = playerIconTint
+                    enabled = !isPartyGuest,
+                    tint = playerIconTint.copy(alpha = guestControlAlpha)
                 )
 
                 // Mathematically 100% Anti-Aliased Circular Play/Pause Button
                 Box(
                     modifier = Modifier
                         .size(74.dp)
+                        .graphicsLayer { alpha = guestControlAlpha }
                         .drawBehind {
                             drawCircle(
                                 color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f),
@@ -1471,7 +1476,7 @@ fun NowPlayingSheet(
                             )
                         }
                         .clip(CircleShape)
-                        .clickable(onClick = onTogglePlayPause),
+                        .clickable(enabled = !isPartyGuest, onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isLoading) {
@@ -1502,13 +1507,16 @@ fun NowPlayingSheet(
                     imageVector = Icons.Default.SkipNext,
                     contentDescription = "Next",
                     iconSize = 36.dp,
-                    enabled = true,
-                    tint = playerIconTint
+                    enabled = !isPartyGuest,
+                    tint = playerIconTint.copy(alpha = guestControlAlpha)
                 )
 
                 IconButton(
                     onClick = onToggleRepeat,
-                    modifier = Modifier.clip(CircleShape)
+                    enabled = !isPartyGuest,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .graphicsLayer { alpha = guestControlAlpha }
                 ) {
                     Icon(
                         imageVector = when (repeatMode) {
@@ -1688,21 +1696,23 @@ fun NowPlayingSheet(
                     totalDurationMs = safeTotal,
                     onSeekTo = onSeekTo,
                     isDark = isDark,
-                    enabled = !isLoading,
+                    enabled = !isLoading && !isPartyGuest,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp)
                 )
 
                 // Compact Controls Row
+                val queueGuestAlpha = if (isPartyGuest) 0.35f else 1f
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 4.dp)
+                        .graphicsLayer { alpha = queueGuestAlpha },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onToggleShuffle, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onToggleShuffle, enabled = !isPartyGuest, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Default.Shuffle,
                             contentDescription = "Shuffle",
@@ -1710,7 +1720,7 @@ fun NowPlayingSheet(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(onClick = onPrevious, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onPrevious, enabled = !isPartyGuest, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Default.SkipPrevious,
                             contentDescription = "Previous",
@@ -1723,7 +1733,7 @@ fun NowPlayingSheet(
                         color = if (isDark) Color.White else Color(0xFF141416),
                         modifier = Modifier
                             .size(52.dp)
-                            .clickable(onClick = onTogglePlayPause)
+                            .clickable(enabled = !isPartyGuest, onClick = onTogglePlayPause)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (isLoading) {
@@ -1742,7 +1752,7 @@ fun NowPlayingSheet(
                             }
                         }
                     }
-                    IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onNext, enabled = !isPartyGuest, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
                             contentDescription = "Next",
@@ -1750,7 +1760,7 @@ fun NowPlayingSheet(
                             modifier = Modifier.size(28.dp)
                         )
                     }
-                    IconButton(onClick = onToggleRepeat, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onToggleRepeat, enabled = !isPartyGuest, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = when (repeatMode) {
                                 2 -> Icons.Default.RepeatOne
@@ -1899,7 +1909,9 @@ fun NowPlayingSheet(
                                         Color.Transparent
                                     }
                                 )
+                                .graphicsLayer { alpha = if (isPartyGuest) 0.4f else 1f }
                                 .combinedClickable(
+                                    enabled = !isPartyGuest,
                                     onClick = {
                                         if (isCurrent) {
                                             isQueueExpanded = false

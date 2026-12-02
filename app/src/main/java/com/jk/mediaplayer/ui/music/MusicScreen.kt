@@ -1998,9 +1998,8 @@ fun SongOptionsMenu(
                 AppToast.show("Added '${track.title}' to queue")
             }
         )
-        val isPartyEnabled by com.jk.mediaplayer.party.PlayPartyManager.isFeatureEnabled.collectAsState()
         val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
-        if (isPartyEnabled && partyState.role != com.jk.mediaplayer.party.PartyRole.GUEST) {
+        if (partyState.role != com.jk.mediaplayer.party.PartyRole.GUEST) {
             DropdownMenuItem(
                 text = {
                     Text(

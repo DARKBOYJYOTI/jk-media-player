@@ -92,6 +92,9 @@ fun MiniPlayerContent(
     if (track == null) return
 
     val context = LocalContext.current
+    val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
+    val isPartyGuest = partyState.role == com.jk.mediaplayer.party.PartyRole.GUEST
+    val guestAlpha = if (isPartyGuest) 0.35f else 1f
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val resolvedBackground = backgroundColor ?: if (isDark) Color(0xFF212124) else Color.White
     // Text follows the unified window tint, keeping labels readable at every drag position.
@@ -186,8 +189,10 @@ fun MiniPlayerContent(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
+                            .graphicsLayer { alpha = guestAlpha }
                             .clip(CircleShape)
                             .clickable(
+                                enabled = !isPartyGuest,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = onPrevious
@@ -206,8 +211,10 @@ fun MiniPlayerContent(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
+                            .graphicsLayer { alpha = guestAlpha }
                             .clip(CircleShape)
                             .clickable(
+                                enabled = !isPartyGuest,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = onTogglePlayPause
@@ -234,8 +241,10 @@ fun MiniPlayerContent(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
+                            .graphicsLayer { alpha = guestAlpha }
                             .clip(CircleShape)
                             .clickable(
+                                enabled = !isPartyGuest,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = onNext

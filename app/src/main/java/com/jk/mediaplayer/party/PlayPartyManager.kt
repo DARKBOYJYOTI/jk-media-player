@@ -130,8 +130,8 @@ object PlayPartyManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _isFeatureEnabled = MutableStateFlow(false)
-    val isFeatureEnabled: StateFlow<Boolean> = _isFeatureEnabled.asStateFlow()
+    private val _isVolumeSyncEnabled = MutableStateFlow(false)
+    val isVolumeSyncEnabled: StateFlow<Boolean> = _isVolumeSyncEnabled.asStateFlow()
 
     private val _partyState = MutableStateFlow(PartyStateSnapshot())
     val partyState: StateFlow<PartyStateSnapshot> = _partyState.asStateFlow()
@@ -153,6 +153,7 @@ object PlayPartyManager {
     private var acceptJob: Job? = null
     private var beaconJob: Job? = null
     private var syncTickJob: Job? = null
+    private var idleHostJob: Job? = null
     private var nsdRegListener: NsdManager.RegistrationListener? = null
     private val hostRoomId: String = UUID.randomUUID().toString().take(8)
     private val guestsMap = ConcurrentHashMap<String, GuestConnection>()
@@ -192,20 +193,24 @@ object PlayPartyManager {
         val writer: BufferedWriter
     )
 
-    fun syncFeatureEnabledFromPrefs(context: Context) {
-        val ctx = context.applicationContext
-        appContext = ctx
-        _isFeatureEnabled.value = PreferencesManager(ctx).isPlayPartyEnabled()
+    fun setVolumeSyncEnabled(enabled: Boolean) {
+        _isVolumeSyncEnabled.value = enabled
+        if (enabled && _partyState.value.role == PartyRole.HOST) {
+            hostVolumeProvider?.invoke()?.let { broadcastHostVolume(it) }
+        }
     }
 
-    fun setFeatureEnabled(context: Context, enabled: Boolean) {
-        val ctx = context.applicationContext
-        appContext = ctx
-        PreferencesManager(ctx).setPlayPartyEnabled(enabled)
-        _isFeatureEnabled.value = enabled
-        if (!enabled) {
-            stopPartyInternal(notifyGuests = true)
-            clearPartyCache(ctx)
+    private fun scheduleIdleHostTimeoutIfEmpty() {
+        idleHostJob?.cancel()
+        if (_partyState.value.role != PartyRole.HOST || guestsMap.isNotEmpty()) return
+        idleHostJob = scope.launch {
+            delay(60_000L)
+            if (_partyState.value.role == PartyRole.HOST && guestsMap.isEmpty()) {
+                stopPartyInternal(notifyGuests = false)
+                withContext(Dispatchers.Main) {
+                    com.jk.mediaplayer.ui.common.AppToast.show("Play Party auto-ended (no listeners connected)")
+                }
+            }
         }
     }
 
@@ -228,7 +233,6 @@ object PlayPartyManager {
         onPartyClosedForGuest: (String) -> Unit
     ) {
         appContext = context.applicationContext
-        _isFeatureEnabled.value = PreferencesManager(context.applicationContext).isPlayPartyEnabled()
         hostStateProvider = hostProvider
         hostVolumeProvider = volumeProvider
         onRemotePrepare = onPrepare
@@ -260,9 +264,6 @@ object PlayPartyManager {
     fun startHosting(context: Context, hostName: String): Boolean {
         val ctx = context.applicationContext
         appContext = ctx
-        if (!_isFeatureEnabled.value) {
-            setFeatureEnabled(ctx, true)
-        }
         stopPartyInternal(notifyGuests = true)
 
         val cleanName = hostName.trim().ifBlank { "Host" }
@@ -289,6 +290,7 @@ object PlayPartyManager {
             beaconJob = scope.launch { runHostBeaconLoop(cleanName, port) }
             syncTickJob = scope.launch { runHostSyncTickLoop() }
             registerNsdService(ctx, cleanName, port)
+            scheduleIdleHostTimeoutIfEmpty()
             true
         } catch (_: Exception) {
             stopPartyInternal(notifyGuests = false)
@@ -321,7 +323,7 @@ object PlayPartyManager {
         val deferred = CompletableDeferred<Unit>()
         activePrepareDeferred = deferred
 
-        val vol = hostVolumeProvider?.invoke()
+        val vol = if (_isVolumeSyncEnabled.value) hostVolumeProvider?.invoke() else null
         val json = buildPrepareJson(prepareId, track, positionMs, autoPlay, vol)
         lastHostPrepareJson = json
 
@@ -362,7 +364,7 @@ object PlayPartyManager {
     }
 
     fun broadcastHostVolume(volume: PartyVolumeState) {
-        if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty()) return
+        if (!_isVolumeSyncEnabled.value || _partyState.value.role != PartyRole.HOST || guestsMap.isEmpty()) return
         val json = JSONObject()
             .put("type", "volume")
             .put("sysVolPct", volume.systemVolumePercent.coerceIn(0, 100))
@@ -439,9 +441,6 @@ object PlayPartyManager {
     ) {
         val ctx = context.applicationContext
         appContext = ctx
-        if (!_isFeatureEnabled.value) {
-            setFeatureEnabled(ctx, true)
-        }
         stopPartyInternal(notifyGuests = true)
 
         val cleanName = guestName.trim().ifBlank { "Guest" }
@@ -515,8 +514,10 @@ object PlayPartyManager {
         acceptJob?.cancel(); acceptJob = null
         beaconJob?.cancel(); beaconJob = null
         syncTickJob?.cancel(); syncTickJob = null
+        idleHostJob?.cancel(); idleHostJob = null
         guestPingJob?.cancel(); guestPingJob = null
         guestReadJob?.cancel(); guestReadJob = null
+        _isVolumeSyncEnabled.value = false
 
         activePrepareDeferred?.cancel()
         activePrepareDeferred = null
@@ -806,9 +807,9 @@ object PlayPartyManager {
                     .put("hostName", _partyState.value.hostName)
             )
 
-            // Sync current playback + volume immediately to the newly joined guest
+            // Sync current playback + optional volume immediately to the newly joined guest
             val live = hostStateProvider?.invoke()
-            val vol = hostVolumeProvider?.invoke()
+            val vol = if (_isVolumeSyncEnabled.value) hostVolumeProvider?.invoke() else null
             if (live?.first != null) {
                 val track = live.first!!
                 hostedTrackMap[track.id] = track
@@ -1137,6 +1138,12 @@ object PlayPartyManager {
         if (current.role != PartyRole.HOST) return
         val list = guestsMap.values.map { PartyGuest(it.id, it.name, it.hasExtension) }
             .sortedBy { it.name.lowercase() }
+        if (list.isNotEmpty()) {
+            idleHostJob?.cancel()
+            idleHostJob = null
+        } else {
+            scheduleIdleHostTimeoutIfEmpty()
+        }
         _partyState.value = current.copy(
             guests = list,
             statusMessage = if (list.isEmpty()) "Waiting for friends on Wi-Fi or Hotspot"

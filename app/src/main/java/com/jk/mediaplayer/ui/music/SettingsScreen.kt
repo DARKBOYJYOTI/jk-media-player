@@ -987,13 +987,9 @@ private fun PlayPartySettingsPageContent(
     textSecondary: Color
 ) {
     val context = LocalContext.current
-    val isPartyEnabled by com.jk.mediaplayer.party.PlayPartyManager.isFeatureEnabled.collectAsState()
+    val isVolumeSyncEnabled by com.jk.mediaplayer.party.PlayPartyManager.isVolumeSyncEnabled.collectAsState()
     val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
     val discoveredRooms by com.jk.mediaplayer.party.PlayPartyManager.discoveredRooms.collectAsState()
-
-    LaunchedEffect(Unit) {
-        com.jk.mediaplayer.party.PlayPartyManager.syncFeatureEnabledFromPrefs(context)
-    }
 
     var displayName by remember { mutableStateOf(prefsManager.getPlayPartyName()) }
     var showNameDialog by remember { mutableStateOf(false) }
@@ -1004,17 +1000,26 @@ private fun PlayPartySettingsPageContent(
     var pairingCodeInput by remember { mutableStateOf("") }
     var isJoining by remember { mutableStateOf(false) }
 
+    var scanNonce by remember { mutableIntStateOf(1) }
+    var isScanningRooms by remember { mutableStateOf(false) }
+
     var showManualJoin by remember { mutableStateOf(false) }
     var manualIpInput by remember { mutableStateOf("") }
     var manualPortInput by remember { mutableStateOf("") }
     var manualCodeInput by remember { mutableStateOf("") }
 
-    DisposableEffect(isPartyEnabled, partyState.role) {
-        if (isPartyEnabled && partyState.role == com.jk.mediaplayer.party.PartyRole.NONE) {
-            com.jk.mediaplayer.party.PlayPartyManager.startRoomDiscovery(context)
+    LaunchedEffect(scanNonce, partyState.role) {
+        if (partyState.role != com.jk.mediaplayer.party.PartyRole.NONE) {
+            isScanningRooms = false
+            return@LaunchedEffect
         }
-        onDispose {
+        isScanningRooms = true
+        com.jk.mediaplayer.party.PlayPartyManager.startRoomDiscovery(context)
+        try {
+            kotlinx.coroutines.delay(5_000L)
+        } finally {
             com.jk.mediaplayer.party.PlayPartyManager.stopRoomDiscovery()
+            isScanningRooms = false
         }
     }
 
@@ -1034,20 +1039,6 @@ private fun PlayPartySettingsPageContent(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 0. Enable / Disable Play Party Switch (auto-turns off when app closes from Recents)
-        SettingsGroup(cardBg, cardBorder) {
-            SettingsToggleRow(
-                title = "Enable Play Party",
-                subtitle = "Turns off automatically when you close the app",
-                checked = isPartyEnabled,
-                textPrimary = textPrimary,
-                textSecondary = textSecondary,
-                isDark = isDark
-            ) { enabled ->
-                com.jk.mediaplayer.party.PlayPartyManager.setFeatureEnabled(context, enabled)
-            }
-        }
-
         // 1. User Display Name Card
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -1153,6 +1144,17 @@ private fun PlayPartySettingsPageContent(
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Text("End Party", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = cardBorder)
+                        SettingsToggleRow(
+                            title = "Sync Volume with Guests",
+                            subtitle = "Mirror your volume level on connected phones",
+                            checked = isVolumeSyncEnabled,
+                            textPrimary = textPrimary,
+                            textSecondary = textSecondary,
+                            isDark = isDark
+                        ) { enabled ->
+                            com.jk.mediaplayer.party.PlayPartyManager.setVolumeSyncEnabled(enabled)
                         }
                     }
                 }
@@ -1282,7 +1284,7 @@ private fun PlayPartySettingsPageContent(
                     }
                 }
 
-                // Available Rooms on Wi-Fi / Hotspot
+                // Available Rooms on Wi-Fi / Hotspot (5s auto-scan + manual Refresh button)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1297,11 +1299,25 @@ private fun PlayPartySettingsPageContent(
                         letterSpacing = 1.sp,
                         modifier = Modifier.weight(1f)
                     )
-                    CircularProgressIndicator(
-                        color = MusicRed,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    IconButton(
+                        onClick = { if (!isScanningRooms) scanNonce++ },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        if (isScanningRooms) {
+                            CircularProgressIndicator(
+                                color = MusicRed,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Scan for rooms",
+                                tint = MusicRed,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (discoveredRooms.isEmpty()) {
@@ -1319,10 +1335,19 @@ private fun PlayPartySettingsPageContent(
                         ) {
                             Icon(Icons.Default.Wifi, contentDescription = null, tint = textSecondary, modifier = Modifier.size(28.dp))
                             Spacer(Modifier.height(8.dp))
-                            Text("Searching for nearby rooms...", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+                            Text(
+                                text = if (isScanningRooms) "Searching for nearby rooms..." else "No active rooms found",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary
+                            )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Make sure both phones are on the same Wi-Fi or Hotspot.",
+                                text = if (isScanningRooms) {
+                                    "Make sure both phones are on the same Wi-Fi or Hotspot."
+                                } else {
+                                    "Tap the refresh icon above to scan again for 5 seconds."
+                                },
                                 fontSize = 12.sp,
                                 color = textSecondary,
                                 textAlign = TextAlign.Center

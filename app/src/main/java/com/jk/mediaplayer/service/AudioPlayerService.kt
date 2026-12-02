@@ -539,11 +539,15 @@ class AudioPlayerService : Service() {
         extensionRelatedJob?.cancel()
         fetchedRelatedSeeds.clear()
         _playlist.value = tracks
+        val partySnap = com.jk.mediaplayer.party.PlayPartyManager.partyState.value
+        val partySourceLabel = if (partySnap.role != com.jk.mediaplayer.party.PartyRole.NONE && partySnap.hostName.isNotBlank()) {
+            "${partySnap.hostName}'s Play Party"
+        } else null
         if (!source.isNullOrBlank()) {
-            _playbackSource.value = source
+            _playbackSource.value = if (partySourceLabel != null && source == "Play Party") partySourceLabel else source
         } else {
             val first = tracks.firstOrNull()
-            _playbackSource.value = when {
+            _playbackSource.value = partySourceLabel ?: when {
                 first != null && first.folderName.isNotBlank() && !first.folderName.equals("Music", ignoreCase = true) -> first.folderName
                 first != null && first.album.isNotBlank() && first.album != "Unknown Album" -> first.album
                 else -> "All Songs"
@@ -1062,6 +1066,8 @@ class AudioPlayerService : Service() {
         activeGuestTrackId = prep.track.id
         prep.volume?.let { handleGuestVolume(it) }
 
+        val hostLabel = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.hostName
+            .takeIf { it.isNotBlank() }?.let { "$it's Play Party" } ?: "Play Party"
         if (prep.isExtensionTrack &&
             com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(this).isEmpty()
         ) {
@@ -1069,7 +1075,7 @@ class AudioPlayerService : Service() {
             _currentTrack.value = prep.track
             _playlist.value = listOf(prep.track)
             currentIndex = 0
-            _playbackSource.value = "Play Party"
+            _playbackSource.value = hostLabel
             updatePlaybackState(false, 0L)
             showNotification(prep.track, false)
             com.jk.mediaplayer.ui.common.AppToast.show("Extension not installed — online party song skipped")
@@ -1080,7 +1086,7 @@ class AudioPlayerService : Service() {
         _currentTrack.value = prep.track
         _playlist.value = listOf(prep.track)
         currentIndex = 0
-        _playbackSource.value = "Play Party"
+        _playbackSource.value = hostLabel
         _playbackError.value = null
         playerController?.stop()
         playerController?.resetProgress()
@@ -1583,7 +1589,7 @@ class AudioPlayerService : Service() {
         AudioSession.close(this)
         mediaSession?.isActive = false
         releaseWakeLock()
-        com.jk.mediaplayer.party.PlayPartyManager.setFeatureEnabled(this, false)
+        com.jk.mediaplayer.party.PlayPartyManager.stopParty()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {}
