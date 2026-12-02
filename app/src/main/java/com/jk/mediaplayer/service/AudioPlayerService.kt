@@ -35,6 +35,7 @@ import com.jk.mediaplayer.ui.common.AppToast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.SupervisorJob
@@ -228,6 +229,7 @@ class AudioPlayerService : Service() {
             onControl = { ctrl -> handleGuestControl(ctrl) },
             onVolume = { vol -> handleGuestVolume(vol) },
             onPartyClosedForGuest = { reason ->
+                playerController?.setSpeed(1.0f)
                 com.jk.mediaplayer.ui.common.AppToast.show(reason)
             }
         )
@@ -694,6 +696,7 @@ class AudioPlayerService : Service() {
         partyPrepareJob = null
         partyPlayAtJob?.cancel()
         partyPlayAtJob = null
+        playerController?.setSpeed(1.0f)
         if (!isExtTrack) {
             consecutiveAutoSkipCount = 0
             clearLoadingSpinner()
@@ -762,14 +765,15 @@ class AudioPlayerService : Service() {
                     }
                     if (com.jk.mediaplayer.party.PlayPartyManager.hasConnectedGuests()) {
                         partyPrepareJob = scope.launch {
-                            val startAt = com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
-                                track = updatedTrack,
-                                positionMs = 0L,
-                                autoPlay = true
-                            )
-                            val waitMs = (startAt - System.currentTimeMillis()).coerceIn(0L, 1_500L)
-                            if (waitMs > 0L) delay(waitMs)
-                            if (_currentTrack.value?.id == updatedTrack.id) {
+                            // Symmetric pre-buffer: Host primes LibVLC in RAM while guests cache/resolve.
+                            val barrierJob = async {
+                                com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
+                                    track = updatedTrack,
+                                    positionMs = 0L,
+                                    autoPlay = true
+                                )
+                            }
+                            primeAndPauseForParty(0L) {
                                 playerController?.playMedia(
                                     resolved.streamUrl,
                                     Uri.parse(resolved.streamUrl),
@@ -778,6 +782,13 @@ class AudioPlayerService : Service() {
                                     null,
                                     headers
                                 )
+                            }
+                            val startAt = barrierJob.await()
+                            val waitMs = (startAt - System.currentTimeMillis()).coerceIn(0L, 2_000L)
+                            if (waitMs > 0L) delay(waitMs)
+                            if (_currentTrack.value?.id == updatedTrack.id) {
+                                playerController?.seekTo(0L)
+                                playerController?.play()
                             }
                         }
                     } else {
@@ -802,15 +813,22 @@ class AudioPlayerService : Service() {
             playerController?.stop()
             updateTrackMetadataAndNotification(track, isPlaying = false)
             partyPrepareJob = scope.launch {
-                val startAt = com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
-                    track = track,
-                    positionMs = 0L,
-                    autoPlay = true
-                )
-                val waitMs = (startAt - System.currentTimeMillis()).coerceIn(0L, 1_500L)
+                val barrierJob = async {
+                    com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
+                        track = track,
+                        positionMs = 0L,
+                        autoPlay = true
+                    )
+                }
+                primeAndPauseForParty(0L) {
+                    playerController?.playMedia(track.path, track.uri)
+                }
+                val startAt = barrierJob.await()
+                val waitMs = (startAt - System.currentTimeMillis()).coerceIn(0L, 2_000L)
                 if (waitMs > 0L) delay(waitMs)
                 if (_currentTrack.value?.id == track.id) {
-                    playerController?.playMedia(track.path, track.uri)
+                    playerController?.seekTo(0L)
+                    playerController?.play()
                     updateTrackMetadataAndNotification(track, isPlaying = true)
                 }
             }
@@ -1059,6 +1077,30 @@ class AudioPlayerService : Service() {
         }
     }
 
+    /**
+     * Primes LibVLC until the decoder/buffer is actually playing, then pauses cleanly at [startPosMs].
+     * Both Host and Guest use this so scheduled `PLAY_AT` resumes from RAM in <25ms.
+     */
+    private suspend fun primeAndPauseForParty(startPosMs: Long, startPlayback: () -> Unit) {
+        withContext(Dispatchers.Main) {
+            playerController?.setSpeed(1.0f)
+            startPlayback()
+        }
+        val deadline = System.currentTimeMillis() + 2_600L
+        while (System.currentTimeMillis() < deadline) {
+            val playing = playerController?.isPlaying?.value == true
+            val buffering = playerController?.isBuffering?.value == true
+            if (playing && !buffering) break
+            delay(35L)
+        }
+        withContext(Dispatchers.Main) {
+            playerController?.pause()
+            if (startPosMs >= 0L) {
+                playerController?.seekTo(startPosMs)
+            }
+        }
+    }
+
     private fun handleGuestPrepare(prep: com.jk.mediaplayer.party.RemotePartyPrepare) {
         partyPrepareJob?.cancel()
         partyPlayAtJob?.cancel()
@@ -1098,16 +1140,18 @@ class AudioPlayerService : Service() {
                     this@AudioPlayerService,
                     prep.track.path
                 )
-                withContext(Dispatchers.Main) {
-                    if (activeGuestPrepareId != prep.prepareId) return@withContext
-                    if (resolved == null) {
+                if (activeGuestPrepareId != prep.prepareId) return@launch
+                if (resolved == null) {
+                    withContext(Dispatchers.Main) {
                         com.jk.mediaplayer.ui.common.AppToast.show("Could not load online party track")
-                        com.jk.mediaplayer.party.PlayPartyManager.notifyGuestReady(prep.prepareId)
-                        return@withContext
                     }
-                    val headers = buildMap {
-                        resolved.userAgent?.let { put("User-Agent", it) }
-                    }
+                    com.jk.mediaplayer.party.PlayPartyManager.notifyGuestReady(prep.prepareId)
+                    return@launch
+                }
+                val headers = buildMap {
+                    resolved.userAgent?.let { put("User-Agent", it) }
+                }
+                primeAndPauseForParty(prep.positionMs) {
                     requestAudioFocus()
                     playerController?.playMedia(
                         resolved.streamUrl,
@@ -1117,8 +1161,8 @@ class AudioPlayerService : Service() {
                         null,
                         headers
                     )
-                    delay(180L)
-                    playerController?.pause()
+                }
+                if (activeGuestPrepareId == prep.prepareId) {
                     com.jk.mediaplayer.party.PlayPartyManager.notifyGuestReady(prep.prepareId)
                 }
             } else {
@@ -1127,14 +1171,14 @@ class AudioPlayerService : Service() {
                     prep.track.id,
                     prep.track.path
                 )
-                withContext(Dispatchers.Main) {
-                    if (activeGuestPrepareId != prep.prepareId) return@withContext
-                    val playPath = cachedPath ?: prep.track.path
-                    val playUri = if (cachedPath != null) Uri.fromFile(java.io.File(cachedPath)) else prep.track.uri
+                if (activeGuestPrepareId != prep.prepareId) return@launch
+                val playPath = cachedPath ?: prep.track.path
+                val playUri = if (cachedPath != null) Uri.fromFile(java.io.File(cachedPath)) else prep.track.uri
+                primeAndPauseForParty(prep.positionMs) {
                     requestAudioFocus()
                     playerController?.playMedia(playPath, playUri, prep.positionMs)
-                    delay(140L)
-                    playerController?.pause()
+                }
+                if (activeGuestPrepareId == prep.prepareId) {
                     com.jk.mediaplayer.party.PlayPartyManager.notifyGuestReady(prep.prepareId)
                 }
             }
@@ -1145,11 +1189,13 @@ class AudioPlayerService : Service() {
         if (playAt.prepareId != activeGuestPrepareId) return
         partyPlayAtJob?.cancel()
         partyPlayAtJob = scope.launch {
-            val localTargetMs = playAt.startAtServerMs - playAt.estimatedOffsetMs
+            val offsetAdj = com.jk.mediaplayer.party.PlayPartyManager.guestSyncOffsetMs.value
+            val localTargetMs = playAt.startAtServerMs - playAt.estimatedOffsetMs - offsetAdj
             val waitMs = (localTargetMs - System.currentTimeMillis()).coerceIn(0L, 2_000L)
             if (waitMs > 0L) delay(waitMs)
             if (activeGuestPrepareId != playAt.prepareId) return@launch
             requestAudioFocus()
+            playerController?.setSpeed(1.0f)
             if (playAt.positionMs > 300L) {
                 playerController?.seekTo(playAt.positionMs)
             }
@@ -1159,21 +1205,46 @@ class AudioPlayerService : Service() {
 
     private fun handleGuestControl(ctrl: com.jk.mediaplayer.party.RemotePartyControl) {
         if (ctrl.trackId != activeGuestTrackId || partyPrepareJob?.isActive == true) return
+        val offsetAdj = com.jk.mediaplayer.party.PlayPartyManager.guestSyncOffsetMs.value
         val elapsedMs = if (ctrl.isPlaying) {
             ((System.currentTimeMillis() + ctrl.estimatedOffsetMs) - ctrl.serverTimeMs).coerceAtLeast(0L)
         } else 0L
-        val targetPos = (ctrl.positionMs + elapsedMs).coerceAtLeast(0L)
+        val targetPos = (ctrl.positionMs + elapsedMs + offsetAdj).coerceAtLeast(0L)
         val currentlyPlaying = playerController?.isPlaying?.value == true
 
         if (ctrl.isPlaying && !currentlyPlaying) {
             requestAudioFocus()
+            playerController?.setSpeed(1.0f)
             playerController?.play()
         } else if (!ctrl.isPlaying && currentlyPlaying) {
+            playerController?.setSpeed(1.0f)
             playerController?.pause()
+            val curPos = playerController?.currentPositionMs() ?: 0L
+            if (kotlin.math.abs(curPos - targetPos) > 150L) {
+                playerController?.seekTo(targetPos)
+            }
+            return
         }
+        if (!ctrl.isPlaying) return
+
+        // High-accuracy drift lock: smooth tempo catch-up (setSpeed) avoids LibVLC seek rebuffer stutters.
         val curPos = playerController?.currentPositionMs() ?: 0L
-        if (kotlin.math.abs(curPos - targetPos) > 250L) {
-            playerController?.seekTo(targetPos)
+        val driftMs = targetPos - curPos
+        val absDrift = kotlin.math.abs(driftMs)
+        when {
+            absDrift > 450L -> {
+                playerController?.setSpeed(1.0f)
+                playerController?.seekTo((targetPos + 80L).coerceAtLeast(0L))
+            }
+            absDrift > 180L -> {
+                playerController?.setSpeed(if (driftMs > 0L) 1.06f else 0.94f)
+            }
+            absDrift > 40L -> {
+                playerController?.setSpeed(if (driftMs > 0L) 1.03f else 0.97f)
+            }
+            else -> {
+                playerController?.setSpeed(1.0f)
+            }
         }
     }
 

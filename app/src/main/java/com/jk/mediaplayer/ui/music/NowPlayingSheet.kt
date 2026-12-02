@@ -1532,11 +1532,41 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Bottom source indicator (Queue opens via [Queue] button above)
+            // Bottom source indicator — swipe up or tap to smoothly animate the Queue sheet upward
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 8.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { isQueueExpanded = true }
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { delta ->
+                            queueScope.launch {
+                                val next = (queueProgress.value - delta / 650f).coerceIn(0f, 1f)
+                                queueProgress.snapTo(next)
+                            }
+                        },
+                        onDragStopped = { velocity ->
+                            val shouldOpen = queueProgress.value > 0.18f || velocity < -450f
+                            if (shouldOpen) {
+                                isQueueExpanded = true
+                                queueScope.launch {
+                                    queueProgress.animateTo(
+                                        1f,
+                                        androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                    )
+                                }
+                            } else {
+                                queueScope.launch {
+                                    queueProgress.animateTo(
+                                        0f,
+                                        androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    .padding(top = 6.dp, bottom = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 val currentIdx = effectivePlaylist.indexOfFirst { it.id == track.id }

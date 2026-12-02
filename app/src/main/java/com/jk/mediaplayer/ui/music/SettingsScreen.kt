@@ -1200,6 +1200,7 @@ private fun PlayPartySettingsPageContent(
             }
 
             com.jk.mediaplayer.party.PartyRole.GUEST -> {
+                val syncOffsetMs by com.jk.mediaplayer.party.PlayPartyManager.guestSyncOffsetMs.collectAsState()
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = cardBg,
@@ -1221,14 +1222,47 @@ private fun PlayPartySettingsPageContent(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "${partyState.hostName}'s Party",
+                            text = "${partyState.hostName}'s Play Party",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = textPrimary
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(partyState.statusMessage, fontSize = 12.5.sp, color = textSecondary)
-                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = cardBorder)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Speaker Sync Offset",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${if (syncOffsetMs > 0) "+" else ""}${syncOffsetMs} ms",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MusicRed
+                            )
+                        }
+                        Slider(
+                            value = syncOffsetMs.toFloat(),
+                            onValueChange = {
+                                com.jk.mediaplayer.party.PlayPartyManager.setGuestSyncOffsetMs(
+                                    (it / 10f).toInt() * 10L
+                                )
+                            },
+                            valueRange = -200f..200f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MusicRed,
+                                activeTrackColor = MusicRed
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
                         Button(
                             onClick = {
                                 com.jk.mediaplayer.party.PlayPartyManager.stopParty()

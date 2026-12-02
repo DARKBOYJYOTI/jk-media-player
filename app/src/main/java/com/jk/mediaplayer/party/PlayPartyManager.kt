@@ -125,13 +125,16 @@ object PlayPartyManager {
     private const val DISCOVERY_PORT = 45891
     private const val NSD_TYPE = "_jkparty._tcp."
     private const val ROOM_STALE_MS = 6_000L
-    private const val READY_BARRIER_TIMEOUT_MS = 3_200L
+    private const val READY_BARRIER_TIMEOUT_MS = 5_500L
     private const val SCHEDULED_START_LEAD_MS = 380L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _isVolumeSyncEnabled = MutableStateFlow(false)
     val isVolumeSyncEnabled: StateFlow<Boolean> = _isVolumeSyncEnabled.asStateFlow()
+
+    private val _guestSyncOffsetMs = MutableStateFlow(0L)
+    val guestSyncOffsetMs: StateFlow<Long> = _guestSyncOffsetMs.asStateFlow()
 
     private val _partyState = MutableStateFlow(PartyStateSnapshot())
     val partyState: StateFlow<PartyStateSnapshot> = _partyState.asStateFlow()
@@ -173,6 +176,8 @@ object PlayPartyManager {
     private var guestReadJob: Job? = null
     private var guestPingJob: Job? = null
     @Volatile private var guestClockOffsetMs: Long = 0L
+    @Volatile private var guestBestRttMs: Long = Long.MAX_VALUE
+    @Volatile private var lastFastSyncBoostMs: Long = 0L
     private var onRemotePrepare: ((RemotePartyPrepare) -> Unit)? = null
     private var onRemotePlayAt: ((RemotePartyPlayAt) -> Unit)? = null
     private var onRemoteControl: ((RemotePartyControl) -> Unit)? = null
@@ -198,6 +203,10 @@ object PlayPartyManager {
         if (enabled && _partyState.value.role == PartyRole.HOST) {
             hostVolumeProvider?.invoke()?.let { broadcastHostVolume(it) }
         }
+    }
+
+    fun setGuestSyncOffsetMs(offsetMs: Long) {
+        _guestSyncOffsetMs.value = offsetMs.coerceIn(-200L, 200L)
     }
 
     private fun scheduleIdleHostTimeoutIfEmpty() {
@@ -341,6 +350,7 @@ object PlayPartyManager {
         activePrepareDeferred = null
 
         val startAt = System.currentTimeMillis() + SCHEDULED_START_LEAD_MS
+        lastFastSyncBoostMs = System.currentTimeMillis()
         if (autoPlay) {
             val playAtMsg = JSONObject()
                 .put("type", "play_at")
@@ -354,6 +364,7 @@ object PlayPartyManager {
 
     fun broadcastHostControl(trackId: Long, isPlaying: Boolean, positionMs: Long) {
         if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty()) return
+        lastFastSyncBoostMs = System.currentTimeMillis()
         val json = JSONObject()
             .put("type", "control")
             .put("id", trackId)
@@ -409,17 +420,17 @@ object PlayPartyManager {
     }
 
     private fun broadcastJsonToGuests(json: JSONObject) {
-        var removedAny = false
-        for ((id, guest) in guestsMap) {
-            if (!sendJsonLine(guest.writer, json)) {
-                guestsMap.remove(id)
-                removedAny = true
-                try { guest.socket.close() } catch (_: Exception) {}
+        val snapshot = guestsMap.entries.toList()
+        for ((id, guest) in snapshot) {
+            scope.launch {
+                if (!sendJsonLine(guest.writer, json)) {
+                    if (guestsMap.remove(id) != null) {
+                        try { guest.socket.close() } catch (_: Exception) {}
+                        updateHostGuestSnapshot()
+                        checkReadyBarrierSatisfied()
+                    }
+                }
             }
-        }
-        if (removedAny) {
-            updateHostGuestSnapshot()
-            checkReadyBarrierSatisfied()
         }
     }
 
@@ -480,6 +491,7 @@ object PlayPartyManager {
                 guestSocket = sock
                 guestWriter = writer
                 guestClockOffsetMs = 0L
+                guestBestRttMs = Long.MAX_VALUE
                 acquireWifiLock(ctx)
 
                 _partyState.value = PartyStateSnapshot(
@@ -729,7 +741,8 @@ object PlayPartyManager {
 
     private suspend fun runHostSyncTickLoop() {
         while (scope.isActive && _partyState.value.role == PartyRole.HOST) {
-            delay(2_500L)
+            val isFastWindow = (System.currentTimeMillis() - lastFastSyncBoostMs) < 6_500L
+            delay(if (isFastWindow) 1_000L else 2_000L)
             if (guestsMap.isEmpty()) continue
             val live = withContext(Dispatchers.Main) { hostStateProvider?.invoke() } ?: continue
             val track = live.first ?: continue
@@ -1018,7 +1031,18 @@ object PlayPartyManager {
                         val t2 = msg.optLong("t2", 0L)
                         val t3 = msg.optLong("t3", 0L)
                         if (t1 > 0L && t2 > 0L && t3 > 0L) {
-                            guestClockOffsetMs = ((t2 - t1) + (t3 - t4)) / 2L
+                            val rtt = ((t4 - t1) - (t3 - t2)).coerceAtLeast(0L)
+                            val sampleOffset = ((t2 - t1) + (t3 - t4)) / 2L
+                            if (guestBestRttMs == Long.MAX_VALUE || rtt <= guestBestRttMs + 15L) {
+                                guestBestRttMs = minOf(guestBestRttMs, rtt)
+                                guestClockOffsetMs = if (guestClockOffsetMs == 0L) {
+                                    sampleOffset
+                                } else {
+                                    (guestClockOffsetMs * 2L + sampleOffset) / 3L
+                                }
+                            } else if (rtt < 80L) {
+                                guestClockOffsetMs = (guestClockOffsetMs * 4L + sampleOffset) / 5L
+                            }
                         }
                     }
                     "prepare" -> {
@@ -1124,12 +1148,21 @@ object PlayPartyManager {
     }
 
     private suspend fun runGuestPingLoop(writer: BufferedWriter) {
+        // Initial 5-sample fast NTP burst (300ms total) to lock clock offset via min-RTT immediately.
+        repeat(5) {
+            if (!scope.isActive || _partyState.value.role != PartyRole.GUEST) return
+            val ping = JSONObject()
+                .put("type", "ping")
+                .put("t1", System.currentTimeMillis())
+            if (!sendJsonLine(writer, ping)) return
+            delay(60L)
+        }
         while (scope.isActive && _partyState.value.role == PartyRole.GUEST) {
+            delay(3_500L)
             val ping = JSONObject()
                 .put("type", "ping")
                 .put("t1", System.currentTimeMillis())
             if (!sendJsonLine(writer, ping)) break
-            delay(4_000L)
         }
     }
 
