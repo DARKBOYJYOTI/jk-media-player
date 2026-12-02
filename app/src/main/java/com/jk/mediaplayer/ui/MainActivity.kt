@@ -1403,8 +1403,8 @@ fun MusicAppRoot(
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = MusicRed,
                                     unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFFC8CDD6),
-                                    focusedTextColor = textColorPrimary,
-                                    unfocusedTextColor = textColorPrimary,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                                     focusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6),
                                     unfocusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6)
                                 ),
