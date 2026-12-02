@@ -121,7 +121,8 @@ data class RemotePartyControl(
     val positionMs: Long,
     val serverTimeMs: Long,
     val estimatedOffsetMs: Long,
-    val trackId: Long
+    val trackId: Long,
+    val forceSeek: Boolean = false
 )
 
 /**
@@ -143,9 +144,6 @@ object PlayPartyManager {
 
     private val _isVolumeSyncEnabled = MutableStateFlow(false)
     val isVolumeSyncEnabled: StateFlow<Boolean> = _isVolumeSyncEnabled.asStateFlow()
-
-    private val _guestSyncOffsetMs = MutableStateFlow(0L)
-    val guestSyncOffsetMs: StateFlow<Long> = _guestSyncOffsetMs.asStateFlow()
 
     private val _partyState = MutableStateFlow(PartyStateSnapshot())
     val partyState: StateFlow<PartyStateSnapshot> = _partyState.asStateFlow()
@@ -214,10 +212,6 @@ object PlayPartyManager {
         if (enabled && _partyState.value.role == PartyRole.HOST) {
             hostVolumeProvider?.invoke()?.let { broadcastHostVolume(it) }
         }
-    }
-
-    fun setGuestSyncOffsetMs(offsetMs: Long) {
-        _guestSyncOffsetMs.value = offsetMs.coerceIn(-200L, 200L)
     }
 
     private fun scheduleIdleHostTimeoutIfEmpty() {
@@ -373,7 +367,7 @@ object PlayPartyManager {
         return startAt
     }
 
-    fun broadcastHostControl(trackId: Long, isPlaying: Boolean, positionMs: Long) {
+    fun broadcastHostControl(trackId: Long, isPlaying: Boolean, positionMs: Long, forceSeek: Boolean = false) {
         if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty()) return
         lastFastSyncBoostMs = System.currentTimeMillis()
         val json = JSONObject()
@@ -382,6 +376,7 @@ object PlayPartyManager {
             .put("isPlaying", isPlaying)
             .put("positionMs", positionMs.coerceAtLeast(0L))
             .put("serverTimeMs", System.currentTimeMillis())
+            .put("forceSeek", forceSeek)
         scope.launch { broadcastJsonToGuests(json) }
     }
 
@@ -777,7 +772,7 @@ object PlayPartyManager {
     private suspend fun runHostSyncTickLoop() {
         while (scope.isActive && _partyState.value.role == PartyRole.HOST) {
             val isFastWindow = (System.currentTimeMillis() - lastFastSyncBoostMs) < 6_500L
-            delay(if (isFastWindow) 1_000L else 2_000L)
+            delay(if (isFastWindow) 1_500L else 3_000L)
             if (guestsMap.isEmpty()) continue
             val live = withContext(Dispatchers.Main) { hostStateProvider?.invoke() } ?: continue
             val track = live.first ?: continue
@@ -787,6 +782,7 @@ object PlayPartyManager {
                 .put("isPlaying", live.second)
                 .put("positionMs", live.third.coerceAtLeast(0L))
                 .put("serverTimeMs", System.currentTimeMillis())
+                .put("forceSeek", false)
             broadcastJsonToGuests(tick)
         }
     }
@@ -1151,7 +1147,8 @@ object PlayPartyManager {
                             isPlaying = msg.optBoolean("isPlaying", false),
                             positionMs = msg.optLong("positionMs", 0L),
                             serverTimeMs = msg.optLong("serverTimeMs", System.currentTimeMillis()),
-                            estimatedOffsetMs = guestClockOffsetMs
+                            estimatedOffsetMs = guestClockOffsetMs,
+                            forceSeek = msg.optBoolean("forceSeek", false)
                         )
                         withContext(Dispatchers.Main) {
                             onRemoteControl?.invoke(ctrl)

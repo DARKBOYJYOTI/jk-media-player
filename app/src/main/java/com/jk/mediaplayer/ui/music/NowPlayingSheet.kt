@@ -1532,7 +1532,10 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Bottom source indicator — swipe up or tap to smoothly animate the Queue sheet upward
+            // Bottom source indicator — 1:1 solid slide-up (exact mirror of Queue slide-down)
+            val screenHeightPx = with(LocalDensity.current) {
+                LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1542,26 +1545,21 @@ fun NowPlayingSheet(
                         orientation = Orientation.Vertical,
                         state = rememberDraggableState { delta ->
                             queueScope.launch {
-                                val next = (queueProgress.value - delta / 650f).coerceIn(0f, 1f)
+                                val next = (queueProgress.value - delta / screenHeightPx).coerceIn(0f, 1f)
                                 queueProgress.snapTo(next)
                             }
                         },
                         onDragStopped = { velocity ->
-                            val shouldOpen = queueProgress.value > 0.18f || velocity < -450f
+                            val draggedUpPx = queueProgress.value * screenHeightPx
+                            val shouldOpen = draggedUpPx > 140f || velocity < -650f
                             if (shouldOpen) {
                                 isQueueExpanded = true
                                 queueScope.launch {
-                                    queueProgress.animateTo(
-                                        1f,
-                                        androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                                    )
+                                    queueProgress.animateTo(1f, spring())
                                 }
                             } else {
                                 queueScope.launch {
-                                    queueProgress.animateTo(
-                                        0f,
-                                        androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                                    )
+                                    queueProgress.animateTo(0f, spring())
                                 }
                             }
                         }
@@ -1602,7 +1600,8 @@ fun NowPlayingSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = queueProgress.value.coerceIn(0f, 1f)
+                        // Solid opaque whenever visible (0% transparency while sliding up or down)
+                        alpha = if (queueProgress.value > 0.001f) 1f else 0f
                     }
                     .offset {
                         androidx.compose.ui.unit.IntOffset(
