@@ -1230,8 +1230,8 @@ fun NowPlayingSheet(
                     Text(
                         text = cleanTitle,
                         color = playerTextColorPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)

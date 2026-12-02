@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -1407,9 +1409,29 @@ fun HomeSectionView(
     val onlineMixChunks = remember(onlineMixTracks) { onlineMixTracks.chunked(4) }
     val onlineMixPagerState = rememberPagerState(pageCount = { onlineMixChunks.size })
 
+    // Pre-warm the first 2 pages of Online Mix covers into Coil RAM cache for instant horizontal swipes.
+    val prewarmLoader = context.imageLoader
+    LaunchedEffect(onlineMixTracks) {
+        if (onlineMixTracks.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            onlineMixTracks.take(8).forEach { track ->
+                val remoteUrl = track.onlineArtUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+                prewarmLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(remoteUrl)
+                        .memoryCacheKey(remoteUrl)
+                        .diskCacheKey(remoteUrl)
+                        .size(160)
+                        .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+                        .crossfade(false)
+                        .build()
+                )
+            }
+        }
+    }
+
     // Pre-warm the first visible page of every Home shelf (Quick Picks, Albums, Artists) with
     // exact memory cache keys and RGB_565 so scrolling down hits RAM immediately.
-    val prewarmLoader = context.imageLoader
     LaunchedEffect(quickPickTracks, recentlyAddedAlbums, topAlbums, recentlyAddedArtists, topArtists, refreshSeed) {
         if (quickPickTracks.isEmpty() && recentlyAddedAlbums.isEmpty()) return@LaunchedEffect
         withContext(Dispatchers.IO) {
@@ -1483,10 +1505,6 @@ fun HomeSectionView(
                 if (topAlbumsPagerState.pageCount > 0) topAlbumsPagerState.scrollToPage(0)
             } catch (_: Exception) {}
         }
-    }
-
-    val isHomeScrolling by remember(listState) {
-        derivedStateOf { listState.isScrollInProgress }
     }
 
     LazyColumn(
@@ -1571,9 +1589,14 @@ fun HomeSectionView(
                     (quickPickChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
                 }
                 val quickPickPagerHeight = (quickPickMaxRows * 64 + 2).dp
+                val quickPickFling = PagerDefaults.flingBehavior(
+                    state = quickPickPagerState,
+                    pagerSnapDistance = PagerSnapDistance.atMost(quickPickChunks.size.coerceAtLeast(1))
+                )
                 HorizontalPager(
                     state = quickPickPagerState,
-                    beyondViewportPageCount = 0,
+                    beyondViewportPageCount = 1,
+                    flingBehavior = quickPickFling,
                     verticalAlignment = Alignment.Top,
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     pageSpacing = 16.dp,
@@ -1664,9 +1687,14 @@ fun HomeSectionView(
                             (onlineMixChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
                         }
                         val onlineMixPagerHeight = (onlineMixMaxRows * 64 + 2).dp
+                        val onlineMixFling = PagerDefaults.flingBehavior(
+                            state = onlineMixPagerState,
+                            pagerSnapDistance = PagerSnapDistance.atMost(onlineMixChunks.size.coerceAtLeast(1))
+                        )
                         HorizontalPager(
                             state = onlineMixPagerState,
-                            beyondViewportPageCount = 0,
+                            beyondViewportPageCount = 1,
+                            flingBehavior = onlineMixFling,
                             verticalAlignment = Alignment.Top,
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             pageSpacing = 16.dp,
@@ -1778,9 +1806,14 @@ fun HomeSectionView(
                             albumTwoRowGridHeight
                         }
 
+                        val recentAlbumsFling = PagerDefaults.flingBehavior(
+                            state = recentlyAddedAlbumsPagerState,
+                            pagerSnapDistance = PagerSnapDistance.atMost(recentlyAddedAlbumsChunks.size.coerceAtLeast(1))
+                        )
                         HorizontalPager(
                             state = recentlyAddedAlbumsPagerState,
-                            beyondViewportPageCount = 0,
+                            beyondViewportPageCount = 1,
+                            flingBehavior = recentAlbumsFling,
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1821,7 +1854,6 @@ fun HomeSectionView(
                             items(recentlyAddedArtists, key = { "recent_artist_${it.name}" }) { artist ->
                                 ArtistCircleCard(
                                     artist = artist,
-                                    deferNetwork = isHomeScrolling,
                                     onClick = { onArtistClick(artist) }
                                 )
                             }
@@ -1850,7 +1882,6 @@ fun HomeSectionView(
                             items(topArtists, key = { it.name }) { artist ->
                                 ArtistCircleCard(
                                     artist = artist,
-                                    deferNetwork = isHomeScrolling,
                                     onClick = { onArtistClick(artist) }
                                 )
                             }
@@ -1877,9 +1908,14 @@ fun HomeSectionView(
                             albumTwoRowGridHeight
                         }
 
+                        val topAlbumsFling = PagerDefaults.flingBehavior(
+                            state = topAlbumsPagerState,
+                            pagerSnapDistance = PagerSnapDistance.atMost(topAlbumsChunks.size.coerceAtLeast(1))
+                        )
                         HorizontalPager(
                             state = topAlbumsPagerState,
-                            beyondViewportPageCount = 0,
+                            beyondViewportPageCount = 1,
+                            flingBehavior = topAlbumsFling,
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2652,25 +2688,23 @@ fun QuickPickTrackRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Rounded Square Album Art with Equalizer on Active Track
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = Color.Transparent,
-            modifier = Modifier.size(52.dp)
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(10.dp))
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (isPlayingThis) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AnimatedEqualizerIndicator(isPlaying = isPlaying, barColor = MusicRed)
-                    }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isPlayingThis) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedEqualizerIndicator(isPlaying = isPlaying, barColor = MusicRed)
                 }
             }
         }
