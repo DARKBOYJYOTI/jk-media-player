@@ -603,7 +603,7 @@ fun SearchScreen(
                                     track = track,
                                     isPlayingThis = currentTrack?.id == track.id,
                                     isPlaying = isPlaying,
-                                    onClick = { dismissInput(); onTrackClick(allExtensionTracks, index) },
+                                    onClick = { dismissInput(); onTrackClick(listOf(track), 0) },
                                     onPlayNext = onPlayNext,
                                     onAddToQueue = onAddToQueue,
                                     onGoToAlbum = {},

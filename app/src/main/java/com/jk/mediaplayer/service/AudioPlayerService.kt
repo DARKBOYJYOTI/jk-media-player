@@ -449,6 +449,8 @@ class AudioPlayerService : Service() {
 
     fun playTrackList(tracks: List<AudioItem>, startIndex: Int = 0, source: String? = null) {
         if (tracks.isEmpty()) return
+        extensionRelatedJob?.cancel()
+        fetchedRelatedSeeds.clear()
         _playlist.value = tracks
         if (!source.isNullOrBlank()) {
             _playbackSource.value = source
@@ -522,6 +524,39 @@ class AudioPlayerService : Service() {
     }
 
     private var extensionResolveJob: kotlinx.coroutines.Job? = null
+    private var extensionRelatedJob: kotlinx.coroutines.Job? = null
+    private val fetchedRelatedSeeds = HashSet<String>()
+
+    /**
+     * Vendor-neutral radio/Up Next auto-queue for extension tracks: when a single extension track
+     * starts playing or playback nears the end of an extension queue, asks the owning extension
+     * for related tracks and appends unique items without interrupting current playback.
+     */
+    private fun maybePopulateExtensionRadioQueue(seedTrack: AudioItem) {
+        if (!com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(seedTrack.path)) return
+        val currentList = _playlist.value
+        val shouldFetch = currentList.size <= 1 || currentIndex >= currentList.lastIndex - 1
+        if (!shouldFetch) return
+        if (!fetchedRelatedSeeds.add(seedTrack.path)) return
+
+        extensionRelatedJob?.cancel()
+        extensionRelatedJob = scope.launch(Dispatchers.IO) {
+            val related = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchRelatedTracks(
+                this@AudioPlayerService,
+                seedTrack.path
+            )
+            if (related.isEmpty()) return@launch
+            withContext(Dispatchers.Main) {
+                val liveList = _playlist.value
+                if (liveList.none { it.path == seedTrack.path }) return@withContext
+                val existingPaths = liveList.mapTo(HashSet()) { it.path }
+                val toAppend = related.filter { existingPaths.add(it.path) }
+                if (toAppend.isNotEmpty()) {
+                    _playlist.value = liveList + toAppend
+                }
+            }
+        }
+    }
 
     private fun playCurrent() {
         acquireWakeLock()
@@ -599,6 +634,7 @@ class AudioPlayerService : Service() {
                         null,
                         headers
                     )
+                    maybePopulateExtensionRadioQueue(updatedTrack)
                 }
             }
             return

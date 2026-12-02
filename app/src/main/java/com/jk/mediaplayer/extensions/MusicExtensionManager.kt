@@ -34,6 +34,7 @@ object MusicExtensionManager {
     private const val METHOD_INFO = "info"
     private const val METHOD_SEARCH = "search"
     private const val METHOD_RESOLVE = "resolve"
+    private const val METHOD_RELATED = "related"
 
     data class InstalledExtension(
         val packageName: String,
@@ -216,6 +217,27 @@ object MusicExtensionManager {
                 null
             }
         }
+    }
+
+    /**
+     * Fetches related / Up Next radio tracks from the extension that owns [extensionPath].
+     * Returns an empty list if the extension is disabled or does not implement `related`.
+     */
+    suspend fun fetchRelatedTracks(context: Context, extensionPath: String): List<AudioItem> = withContext(Dispatchers.IO) {
+        val (authority, remoteId) = parseExtensionPath(extensionPath) ?: return@withContext emptyList()
+        val ext = discoverExtensions(context).firstOrNull { it.authority == authority && it.enabled }
+            ?: return@withContext emptyList()
+        withTimeoutOrNull(10_000L) {
+            try {
+                val uri = Uri.parse("content://$authority")
+                val res = context.contentResolver.call(uri, METHOD_RELATED, remoteId, null)
+                    ?: return@withTimeoutOrNull emptyList()
+                val jsonStr = res.getString("tracks_json").orEmpty()
+                parseTracksJson(jsonStr, ext)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } ?: emptyList()
     }
 
     private fun isSafeStreamUrl(url: String): Boolean {
