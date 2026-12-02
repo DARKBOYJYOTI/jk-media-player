@@ -128,6 +128,8 @@ class AudioPlayerService : Service() {
     @Volatile private var activeGuestPrepareId: String = ""
     @Volatile private var activeGuestTrackId: Long = 0L
     @Volatile private var lastGuestSyncSeekMs: Long = 0L
+    @Volatile private var guestSeekBiasMs: Long = 60L
+    @Volatile private var guestPendingBiasVerify: Boolean = false
     private data class PreparedGuestMedia(
         val prepareId: String,
         val path: String,
@@ -199,18 +201,6 @@ class AudioPlayerService : Service() {
                 acquireWakeLock()
                 scope.launch(Dispatchers.Main.immediate) {
                     onTrackEnded()
-                }
-            }
-            onPlaybackSettled = { settledPosMs ->
-                scope.launch(Dispatchers.Main.immediate) {
-                    if (com.jk.mediaplayer.party.PlayPartyManager.hasConnectedGuests() &&
-                        playerController?.isPlaying?.value == true
-                    ) {
-                        _currentTrack.value?.let { trk ->
-                            val exactPos = playerController?.exactPositionMs() ?: settledPosMs
-                            broadcastPartyControlIfHost(trk.id, true, exactPos, forceSeek = false)
-                        }
-                    }
                 }
             }
             onError = { msg ->
@@ -1103,6 +1093,7 @@ class AudioPlayerService : Service() {
         activeGuestTrackId = prep.track.id
         preparedGuestMedia = null
         lastGuestSyncSeekMs = System.currentTimeMillis()
+        guestPendingBiasVerify = false
         prep.volume?.let { handleGuestVolume(it) }
 
         val hostLabel = com.jk.mediaplayer.party.PlayPartyManager.partyState.value.hostName
@@ -1244,26 +1235,33 @@ class AudioPlayerService : Service() {
         if (!ctrl.isPlaying) return
 
         val now = System.currentTimeMillis()
-        val isOnlineGuestMedia = preparedGuestMedia?.path?.let {
-            it.startsWith("http://", true) || it.startsWith("https://", true)
-        } == true
-        val defaultSeekCompMs = if (isOnlineGuestMedia) 260L else 140L
-        val seekCompMs = playerController?.measuredSeekLatencyMs?.takeIf { it > 0L } ?: defaultSeekCompMs
-
         if (ctrl.forceSeek) {
             lastGuestSyncSeekMs = now
-            playerController?.seekTo((targetPos + seekCompMs).coerceAtLeast(0L))
+            guestPendingBiasVerify = true
+            playerController?.seekTo((targetPos + guestSeekBiasMs).coerceAtLeast(0L))
             return
         }
 
-        // Wait until an in-flight start/seek settles before measuring drift.
-        if (playerController?.isSeekOrStartPending() == true) return
+        // Wait until the previous start/seek has finished buffering before measuring drift.
+        if ((now - lastGuestSyncSeekMs) < 1_600L) return
 
         val curPos = playerController?.exactPositionMs() ?: 0L
-        val absDrift = kotlin.math.abs(targetPos - curPos)
-        if (absDrift > 110L && (now - lastGuestSyncSeekMs) >= 900L) {
+        val drift = targetPos - curPos
+        val absDrift = kotlin.math.abs(drift)
+
+        // Closed-loop self-calibration: after a seek settles, use the measured residual drift
+        // to learn this device's exact seek bias (prevents both under- and over-shooting).
+        if (guestPendingBiasVerify) {
+            guestPendingBiasVerify = false
+            if (absDrift in 40L..600L) {
+                guestSeekBiasMs = (guestSeekBiasMs + (drift * 3L) / 4L).coerceIn(0L, 350L)
+            }
+        }
+
+        if (absDrift > 160L) {
             lastGuestSyncSeekMs = now
-            playerController?.seekTo((targetPos + seekCompMs).coerceAtLeast(0L))
+            guestPendingBiasVerify = true
+            playerController?.seekTo((targetPos + guestSeekBiasMs).coerceAtLeast(0L))
         }
     }
 

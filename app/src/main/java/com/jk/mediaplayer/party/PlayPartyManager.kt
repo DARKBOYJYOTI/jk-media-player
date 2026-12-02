@@ -771,8 +771,8 @@ object PlayPartyManager {
 
     private suspend fun runHostSyncTickLoop() {
         while (scope.isActive && _partyState.value.role == PartyRole.HOST) {
-            val isFastWindow = (System.currentTimeMillis() - lastFastSyncBoostMs) < 4_000L
-            delay(if (isFastWindow) 600L else 2_500L)
+            val isFastWindow = (System.currentTimeMillis() - lastFastSyncBoostMs) < 4_500L
+            delay(if (isFastWindow) 900L else 2_500L)
             if (guestsMap.isEmpty()) continue
             val live = withContext(Dispatchers.Main) { hostStateProvider?.invoke() } ?: continue
             val track = live.first ?: continue

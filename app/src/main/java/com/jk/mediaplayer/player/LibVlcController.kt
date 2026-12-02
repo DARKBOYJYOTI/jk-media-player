@@ -97,14 +97,11 @@ class LibVlcController(
     private var pendingSeekStartedAtMs: Long = 0L
     private var lastTimeChangedPosMs: Long = -1L
     private var lastTimeChangedAtRealtimeMs: Long = 0L
-    var measuredSeekLatencyMs: Long = 0L
-        private set
     private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
     private var lastPlayedPath: String = ""
     private var lastPlayedUri: Uri? = null
     var onEndReached: (() -> Unit)? = null
-    var onPlaybackSettled: ((Long) -> Unit)? = null
     @Volatile var isSwitchingMedia: Boolean = false
     var hasEnded: Boolean = false
         private set
@@ -222,31 +219,8 @@ class LibVlcController(
                     playbackWatchdogJob?.cancel()
                     playbackWatchdogJob = null
                     _isBuffering.value = false
-                    val seekTarget = pendingSeekTargetMs
-                    if (seekTarget != null) {
-                        val seekElapsed = nowRt - pendingSeekStartedAtMs
-                        val closeToTarget = kotlin.math.abs(pos - seekTarget) <= 1500L
-                        if (closeToTarget || seekElapsed >= 900L) {
-                            pendingSeekTargetMs = null
-                            if (closeToTarget && seekElapsed in 40L..1200L) {
-                                measuredSeekLatencyMs = if (measuredSeekLatencyMs <= 0L) {
-                                    seekElapsed
-                                } else {
-                                    (measuredSeekLatencyMs * 2L + seekElapsed) / 3L
-                                }.coerceIn(60L, 650L)
-                            }
-                            lastTimeChangedPosMs = pos
-                            lastTimeChangedAtRealtimeMs = nowRt
-                            onPlaybackSettled?.invoke(pos)
-                        }
-                    } else {
-                        val wasUnsettled = lastTimeChangedAtRealtimeMs == 0L
-                        lastTimeChangedPosMs = pos
-                        lastTimeChangedAtRealtimeMs = nowRt
-                        if (wasUnsettled) {
-                            onPlaybackSettled?.invoke(pos)
-                        }
-                    }
+                    lastTimeChangedPosMs = pos
+                    lastTimeChangedAtRealtimeMs = nowRt
                     if (awaitResyncFrame && resyncSeekJob?.isActive != true) {
                         awaitResyncFrame = false
                         resyncClearJob?.cancel()
@@ -802,18 +776,14 @@ class LibVlcController(
                 ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".alac", ".dsd"
             ).any { path.endsWith(it, true) }
             if (isOnlineStream) {
-                // Play Party uses tight 400ms buffering for near-instant multi-device lock;
-                // regular audio-only streams use 1500ms; HD online videos use 5000ms.
+                // Play Party uses 600ms buffering for fast multi-device lock while keeping VLC's
+                // native audio clock sync intact; solo audio uses 1500ms; HD video uses 5000ms.
                 val netCacheMs = when {
-                    lowLatencySync -> 400
+                    lowLatencySync -> 600
                     audioOnly -> 1500
                     else -> 5000
                 }
                 media.addOption(":network-caching=$netCacheMs")
-                if (lowLatencySync) {
-                    media.addOption(":clock-jitter=0")
-                    media.addOption(":clock-synchro=0")
-                }
                 media.addOption(":http-reconnect")
                 httpHeaders["User-Agent"]?.let { media.addOption(":http-user-agent=$it") }
                 httpHeaders["Referer"]?.let { media.addOption(":http-referrer=$it") }
@@ -829,18 +799,14 @@ class LibVlcController(
                 if (isLocalAudioFile) {
                     media.addOption(":no-video")
                 }
-                // Play Party uses 200ms local file caching so start and seeks settle in ~150-250ms
-                // across all devices; solo playback keeps 1200ms for smooth Ogg/Opus pages.
+                // Play Party uses 350ms local file caching for fast start/seek lock without
+                // starving AudioTrack; solo music keeps 1200ms for smooth Ogg/Opus pages.
                 val localFileCachingMs = when {
-                    lowLatencySync -> 200
+                    lowLatencySync -> 350
                     isVideoFlow -> 900
                     else -> 1200
                 }
                 media.addOption(":file-caching=$localFileCachingMs")
-                if (lowLatencySync) {
-                    media.addOption(":clock-jitter=0")
-                    media.addOption(":clock-synchro=0")
-                }
             }
             if (isVideoFlow) {
                 // Subtitles are off unless this viewer already chose a track for this playback.
@@ -1272,14 +1238,6 @@ class LibVlcController(
         }
         val live = player?.time ?: -1L
         return if (live > 0L) live else _currentTime.value
-    }
-
-    /** True while a seek or initial track start has not yet emitted its first settled TimeChanged tick. */
-    fun isSeekOrStartPending(): Boolean {
-        val seekPending = pendingSeekTargetMs != null &&
-            (SystemClock.elapsedRealtime() - pendingSeekStartedAtMs) < 1200L
-        if (seekPending) return true
-        return mediaPlayer?.isPlaying == true && lastTimeChangedAtRealtimeMs == 0L
     }
 
     fun seekBy(deltaMs: Long) {
