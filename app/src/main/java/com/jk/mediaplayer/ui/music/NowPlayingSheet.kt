@@ -1534,7 +1534,7 @@ fun NowPlayingSheet(
 
             // Bottom source indicator — 1:1 solid slide-up (exact mirror of Queue slide-down)
             val screenHeightPx = with(LocalDensity.current) {
-                LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f)
+                androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(1f)
             }
             Box(
                 modifier = Modifier
