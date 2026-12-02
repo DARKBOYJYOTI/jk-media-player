@@ -1044,13 +1044,24 @@ class LibVlcController(
         }
     }
 
-    fun pause() {
+    fun pause(immediate: Boolean = false) {
         val player = mediaPlayer ?: return
+        if (immediate && pendingPause) {
+            // Cut a running fade-out short: party pause must land on the host's beat.
+            cancelVolumeRamp()
+            pendingPause = false
+            isPausedAtZeroVolume = false
+            pauseGeneration++
+            try { player.volume = lastRequestedVolume } catch (_: Throwable) {}
+            try { player.pause() } catch (_: Throwable) {}
+            _isPlaying.value = false
+            return
+        }
         if (!player.isPlaying || pendingPause) return
         // A pause in the first moment of playback skips the fade: the AudioTrack is still settling
         // and a volume ramp makes the output restart audibly.
         val sinceStart = SystemClock.elapsedRealtime() - playbackStartTimeMs
-        if (sinceStart < 600L || musicFadeOutMs <= 0L) {
+        if (immediate || sinceStart < 600L || musicFadeOutMs <= 0L) {
             cancelVolumeRamp()
             pendingPause = false
             isPausedAtZeroVolume = false

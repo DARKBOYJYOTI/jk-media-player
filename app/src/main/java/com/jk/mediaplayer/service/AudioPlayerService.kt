@@ -1343,20 +1343,35 @@ class AudioPlayerService : Service() {
         val targetPos = (ctrl.positionMs + elapsedMs).coerceAtLeast(0L)
         val currentlyPlaying = playerController?.isPlaying?.value == true
 
+        val now = System.currentTimeMillis()
+
         if (ctrl.isPlaying && !currentlyPlaying) {
+            // Resume: seek while paused to host's live position, then play. No blind play().
             requestAudioFocus()
+            lastGuestSyncSeekMs = now
+            playerController?.seekTo(targetPos)
             playerController?.play()
-        } else if (!ctrl.isPlaying && currentlyPlaying) {
-            playerController?.pause()
+            return
+        }
+        if (!ctrl.isPlaying && currentlyPlaying) {
+            // Pause: hard pause, no fade, so guest stops on same beat as host.
+            playerController?.pause(immediate = true)
+            lastGuestSyncSeekMs = now
+            playerController?.seekTo(ctrl.positionMs.coerceAtLeast(0L))
+            return
+        }
+        if (!ctrl.isPlaying) {
+            // Both paused: keep position locked to host.
             val curPos = playerController?.exactPositionMs() ?: 0L
-            if (kotlin.math.abs(curPos - targetPos) > 150L) {
-                playerController?.seekTo(targetPos)
+            if (kotlin.math.abs(curPos - ctrl.positionMs) > PARTY_PAUSED_DRIFT_MS &&
+                (now - lastGuestSyncSeekMs) >= PARTY_SYNC_SEEK_INTERVAL_MS
+            ) {
+                lastGuestSyncSeekMs = now
+                playerController?.seekTo(ctrl.positionMs.coerceAtLeast(0L))
             }
             return
         }
-        if (!ctrl.isPlaying) return
 
-        val now = System.currentTimeMillis()
         if (ctrl.forceSeek) {
             restorePartyWarmVolume()
             lastGuestSyncSeekMs = now
@@ -1366,7 +1381,7 @@ class AudioPlayerService : Service() {
 
         val curPos = playerController?.exactPositionMs() ?: 0L
         val absDrift = kotlin.math.abs(targetPos - curPos)
-        if (absDrift > 180L && (now - lastGuestSyncSeekMs) >= 2_000L) {
+        if (absDrift > PARTY_DRIFT_THRESHOLD_MS && (now - lastGuestSyncSeekMs) >= PARTY_SYNC_SEEK_INTERVAL_MS) {
             lastGuestSyncSeekMs = now
             playerController?.seekTo(targetPos)
         }
@@ -1820,6 +1835,9 @@ class AudioPlayerService : Service() {
     }
 
     companion object {
+        private const val PARTY_DRIFT_THRESHOLD_MS = 60L
+        private const val PARTY_PAUSED_DRIFT_MS = 20L
+        private const val PARTY_SYNC_SEEK_INTERVAL_MS = 800L
         @Volatile
         var instance: AudioPlayerService? = null
             private set

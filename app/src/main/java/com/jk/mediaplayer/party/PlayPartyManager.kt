@@ -196,6 +196,7 @@ object PlayPartyManager {
     private var guestReadJob: Job? = null
     private var guestPingJob: Job? = null
     @Volatile private var guestClockOffsetMs: Long = 0L
+    @Volatile private var guestHasOffset: Boolean = false
     @Volatile private var guestBestRttMs: Long = Long.MAX_VALUE
     @Volatile private var lastFastSyncBoostMs: Long = 0L
     private var onRemotePrepare: ((RemotePartyPrepare) -> Unit)? = null
@@ -585,6 +586,7 @@ object PlayPartyManager {
                 guestSocket = sock
                 guestWriter = writer
                 guestClockOffsetMs = 0L
+                guestHasOffset = false
                 guestBestRttMs = Long.MAX_VALUE
                 acquireWifiLock(ctx)
 
@@ -656,6 +658,7 @@ object PlayPartyManager {
         guestSocket = null
         guestWriter = null
         guestClockOffsetMs = 0L
+        guestHasOffset = false
 
         releaseWifiLock()
         _missingExtensionAlert.value = null
@@ -1152,7 +1155,8 @@ object PlayPartyManager {
                             val sampleOffset = ((t2 - t1) + (t3 - t4)) / 2L
                             if (guestBestRttMs == Long.MAX_VALUE || rtt <= guestBestRttMs + 15L) {
                                 guestBestRttMs = minOf(guestBestRttMs, rtt)
-                                guestClockOffsetMs = if (guestClockOffsetMs == 0L) {
+                                guestClockOffsetMs = if (!guestHasOffset) {
+                                    guestHasOffset = true
                                     sampleOffset
                                 } else {
                                     (guestClockOffsetMs * 2L + sampleOffset) / 3L
