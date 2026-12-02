@@ -999,6 +999,9 @@ private fun PlayPartySettingsPageContent(
     var selectedRoomForJoin by remember { mutableStateOf<com.jk.mediaplayer.party.DiscoveredRoom?>(null) }
     var pairingCodeInput by remember { mutableStateOf("") }
     var isJoining by remember { mutableStateOf(false) }
+    var versionMismatchPrompt by remember {
+        mutableStateOf<Pair<com.jk.mediaplayer.party.VersionMismatchInfo, () -> Unit>?>(null)
+    }
 
     var scanNonce by remember { mutableIntStateOf(1) }
     var isScanningRooms by remember { mutableStateOf(false) }
@@ -1497,18 +1500,26 @@ private fun PlayPartySettingsPageContent(
                                         return@Button
                                     }
                                     requireNameThen {
-                                        isJoining = true
-                                        com.jk.mediaplayer.party.PlayPartyManager.joinParty(
-                                            context = context,
-                                            roomIp = manualIpInput.trim(),
-                                            roomPort = p,
-                                            pairingCode = manualCodeInput,
-                                            guestName = prefsManager.getPlayPartyName()
-                                        ) { ok, msg ->
-                                            isJoining = false
-                                            AppToast.show(msg)
-                                            if (ok) showManualJoin = false
+                                        fun attemptManualJoin(allowMismatch: Boolean) {
+                                            isJoining = true
+                                            com.jk.mediaplayer.party.PlayPartyManager.joinParty(
+                                                context = context,
+                                                roomIp = manualIpInput.trim(),
+                                                roomPort = p,
+                                                pairingCode = manualCodeInput,
+                                                guestName = prefsManager.getPlayPartyName(),
+                                                allowVersionMismatch = allowMismatch,
+                                                onVersionMismatch = { mismatch ->
+                                                    isJoining = false
+                                                    versionMismatchPrompt = mismatch to { attemptManualJoin(true) }
+                                                }
+                                            ) { ok, msg ->
+                                                isJoining = false
+                                                AppToast.show(msg)
+                                                if (ok) showManualJoin = false
+                                            }
                                         }
+                                        attemptManualJoin(false)
                                     }
                                 },
                                 enabled = !isJoining,
@@ -1605,24 +1616,72 @@ private fun PlayPartySettingsPageContent(
                 TextButton(
                     enabled = !isJoining && pairingCodeInput.length == 4,
                     onClick = {
-                        isJoining = true
-                        com.jk.mediaplayer.party.PlayPartyManager.joinParty(
-                            context = context,
-                            roomIp = roomToJoin.ip,
-                            roomPort = roomToJoin.port,
-                            pairingCode = pairingCodeInput,
-                            guestName = prefsManager.getPlayPartyName()
-                        ) { ok, msg ->
-                            isJoining = false
-                            AppToast.show(msg)
-                            if (ok) selectedRoomForJoin = null
+                        fun attemptRoomJoin(allowMismatch: Boolean) {
+                            isJoining = true
+                            com.jk.mediaplayer.party.PlayPartyManager.joinParty(
+                                context = context,
+                                roomIp = roomToJoin.ip,
+                                roomPort = roomToJoin.port,
+                                pairingCode = pairingCodeInput,
+                                guestName = prefsManager.getPlayPartyName(),
+                                allowVersionMismatch = allowMismatch,
+                                onVersionMismatch = { mismatch ->
+                                    isJoining = false
+                                    selectedRoomForJoin = null
+                                    versionMismatchPrompt = mismatch to { attemptRoomJoin(true) }
+                                }
+                            ) { ok, msg ->
+                                isJoining = false
+                                AppToast.show(msg)
+                                if (ok) selectedRoomForJoin = null
+                            }
                         }
+                        attemptRoomJoin(false)
                     }
                 ) { Text(if (isJoining) "Joining..." else "Join", color = MusicRed, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(enabled = !isJoining, onClick = { selectedRoomForJoin = null }) {
                     Text("Cancel", color = textSecondary)
+                }
+            }
+        )
+    }
+
+    // App Version Mismatch Warning Dialog
+    versionMismatchPrompt?.let { (mismatch, onConfirmConnect) ->
+        val comparisonText = when {
+            mismatch.hostVersionCode > 0 && mismatch.hostVersionCode > mismatch.localVersionCode ->
+                "Host (${mismatch.hostName}) is using a newer app version (v${mismatch.hostVersion}) than yours (v${mismatch.localVersion})."
+            mismatch.hostVersionCode > 0 && mismatch.hostVersionCode < mismatch.localVersionCode ->
+                "Host (${mismatch.hostName}) is using an older app version (v${mismatch.hostVersion}) than yours (v${mismatch.localVersion})."
+            mismatch.hostVersion == "Older build" ->
+                "Host (${mismatch.hostName}) is using an older build than yours (v${mismatch.localVersion})."
+            else ->
+                "Host (${mismatch.hostName}) is using a different app version (v${mismatch.hostVersion}) than yours (v${mismatch.localVersion})."
+        }
+        AlertDialog(
+            onDismissRequest = { versionMismatchPrompt = null },
+            title = { Text("App Version Mismatch", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "$comparisonText Sync or playback issues may occur. Do you still want to connect?",
+                    fontSize = 13.5.sp,
+                    color = textSecondary,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        versionMismatchPrompt = null
+                        onConfirmConnect()
+                    }
+                ) { Text("Yes", color = MusicRed, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { versionMismatchPrompt = null }) {
+                    Text("No", color = textSecondary)
                 }
             }
         )

@@ -8,6 +8,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.jk.mediaplayer.BuildConfig
 import com.jk.mediaplayer.data.PreferencesManager
 import com.jk.mediaplayer.extensions.MusicExtensionManager
 import com.jk.mediaplayer.model.AudioItem
@@ -60,7 +61,17 @@ data class DiscoveredRoom(
     val ip: String,
     val port: Int,
     val listenerCount: Int,
-    val lastSeenMs: Long
+    val lastSeenMs: Long,
+    val hostAppVersion: String = "",
+    val hostAppVersionCode: Int = 0
+)
+
+data class VersionMismatchInfo(
+    val hostName: String,
+    val hostVersion: String,
+    val hostVersionCode: Int,
+    val localVersion: String,
+    val localVersionCode: Int
 )
 
 data class PartyGuest(
@@ -448,6 +459,8 @@ object PlayPartyManager {
         roomPort: Int,
         pairingCode: String,
         guestName: String,
+        allowVersionMismatch: Boolean = false,
+        onVersionMismatch: ((VersionMismatchInfo) -> Unit)? = null,
         onResult: (Boolean, String) -> Unit
     ) {
         val ctx = context.applicationContext
@@ -472,6 +485,8 @@ object PlayPartyManager {
                     .put("code", cleanCode)
                     .put("name", cleanName)
                     .put("hasExtension", hasExtension)
+                    .put("appVersion", BuildConfig.VERSION_NAME)
+                    .put("appVersionCode", BuildConfig.VERSION_CODE)
                 writer.write(joinReq.toString())
                 writer.write("\n")
                 writer.flush()
@@ -488,6 +503,24 @@ object PlayPartyManager {
                 }
 
                 val hostName = resp.optString("hostName", "Host")
+                val hostVer = resp.optString("hostAppVersion", "").trim()
+                val hostVerCode = resp.optInt("hostAppVersionCode", 0)
+                val isMismatch = (hostVerCode > 0 && hostVerCode != BuildConfig.VERSION_CODE) ||
+                    (hostVer.isNotBlank() && !hostVer.equals(BuildConfig.VERSION_NAME, ignoreCase = true)) ||
+                    (hostVerCode == 0 && hostVer.isBlank())
+                if (!allowVersionMismatch && isMismatch && onVersionMismatch != null) {
+                    try { sock.close() } catch (_: Exception) {}
+                    val mismatch = VersionMismatchInfo(
+                        hostName = hostName,
+                        hostVersion = hostVer.ifBlank { "Older build" },
+                        hostVersionCode = hostVerCode,
+                        localVersion = BuildConfig.VERSION_NAME,
+                        localVersionCode = BuildConfig.VERSION_CODE
+                    )
+                    withContext(Dispatchers.Main) { onVersionMismatch(mismatch) }
+                    return@launch
+                }
+
                 guestSocket = sock
                 guestWriter = writer
                 guestClockOffsetMs = 0L
@@ -674,7 +707,9 @@ object PlayPartyManager {
                                     ip = ip,
                                     port = json.optInt("port", 0),
                                     listenerCount = json.optInt("listeners", 1),
-                                    lastSeenMs = System.currentTimeMillis()
+                                    lastSeenMs = System.currentTimeMillis(),
+                                    hostAppVersion = json.optString("appVersion", ""),
+                                    hostAppVersionCode = json.optInt("appVersionCode", 0)
                                 )
                                 if (room.port > 0) {
                                     discoveredMap[rId] = room
@@ -818,6 +853,8 @@ object PlayPartyManager {
                 JSONObject()
                     .put("type", "join_ok")
                     .put("hostName", _partyState.value.hostName)
+                    .put("hostAppVersion", BuildConfig.VERSION_NAME)
+                    .put("hostAppVersionCode", BuildConfig.VERSION_CODE)
             )
 
             // Sync current playback + optional volume immediately to the newly joined guest
