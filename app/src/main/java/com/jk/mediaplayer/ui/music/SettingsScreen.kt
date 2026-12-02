@@ -1413,6 +1413,15 @@ private fun PlayPartySettingsPageContent(
                         border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val dialogFieldColors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MusicRed,
+                            unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFFC8CDD6),
+                            focusedLabelColor = MusicRed,
+                            focusedTextColor = textPrimary,
+                            unfocusedTextColor = textPrimary,
+                            focusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6),
+                            unfocusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6)
+                        )
                         Column(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1422,6 +1431,8 @@ private fun PlayPartySettingsPageContent(
                                 onValueChange = { manualIpInput = it },
                                 label = { Text("Host IP (e.g. 192.168.43.1)") },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = dialogFieldColors,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1430,6 +1441,8 @@ private fun PlayPartySettingsPageContent(
                                     onValueChange = { manualPortInput = it.filter(Char::isDigit) },
                                     label = { Text("Port") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = dialogFieldColors,
                                     modifier = Modifier.weight(1f)
                                 )
                                 OutlinedTextField(
@@ -1437,6 +1450,8 @@ private fun PlayPartySettingsPageContent(
                                     onValueChange = { if (it.length <= 4) manualCodeInput = it.filter(Char::isDigit) },
                                     label = { Text("4-Digit Code") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = dialogFieldColors,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -1475,6 +1490,15 @@ private fun PlayPartySettingsPageContent(
         }
     }
 
+    val dialogFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = MusicRed,
+        unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFFC8CDD6),
+        focusedTextColor = textPrimary,
+        unfocusedTextColor = textPrimary,
+        focusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6),
+        unfocusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6)
+    )
+
     // Display Name Prompt Dialog
     if (showNameDialog) {
         AlertDialog(
@@ -1484,13 +1508,15 @@ private fun PlayPartySettingsPageContent(
             },
             title = { Text("Play Party Name") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Enter your name so friends can see who is hosting or listening.", fontSize = 13.sp, color = textSecondary)
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { if (it.length <= 24) nameInput = it },
-                        placeholder = { Text("Your name") },
+                        placeholder = { Text("Your name", color = textSecondary.copy(alpha = 0.7f)) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = dialogFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1528,13 +1554,15 @@ private fun PlayPartySettingsPageContent(
             onDismissRequest = { if (!isJoining) selectedRoomForJoin = null },
             title = { Text("Join ${roomToJoin.hostName}'s Party") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Enter the 4-digit pairing code shown on ${roomToJoin.hostName}'s screen.", fontSize = 13.sp, color = textSecondary)
                     OutlinedTextField(
                         value = pairingCodeInput,
                         onValueChange = { if (it.length <= 4) pairingCodeInput = it.filter(Char::isDigit) },
-                        placeholder = { Text("4-digit code") },
+                        placeholder = { Text("4-digit code", color = textSecondary.copy(alpha = 0.7f)) },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = dialogFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

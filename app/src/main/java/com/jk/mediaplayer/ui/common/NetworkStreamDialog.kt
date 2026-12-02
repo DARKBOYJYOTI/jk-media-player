@@ -136,7 +136,10 @@ fun NetworkStreamDialog(
                     },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
-                        focusedLabelColor = accentColor
+                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                        focusedLabelColor = accentColor,
+                        focusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
                     ),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = {
@@ -195,6 +198,13 @@ fun NetworkStreamDialog(
                             label = { Text("Username (optional)", fontSize = 13.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accentColor,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                                focusedLabelColor = accentColor,
+                                focusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
 
@@ -205,6 +215,13 @@ fun NetworkStreamDialog(
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accentColor,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                                focusedLabelColor = accentColor,
+                                focusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

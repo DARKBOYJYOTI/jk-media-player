@@ -1392,13 +1392,22 @@ fun MusicAppRoot(
                     shape = RoundedCornerShape(20.dp),
                     title = { Text("Play Party Name", fontWeight = FontWeight.Bold) },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Enter your name before hosting '${targetTrack.title}'.", fontSize = 13.sp)
                             OutlinedTextField(
                                 value = partyNameDraft,
                                 onValueChange = { if (it.length <= 24) partyNameDraft = it },
                                 placeholder = { Text("Your name") },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MusicRed,
+                                    unfocusedBorderColor = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFFC8CDD6),
+                                    focusedTextColor = textColorPrimary,
+                                    unfocusedTextColor = textColorPrimary,
+                                    focusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6),
+                                    unfocusedContainerColor = if (isDark) Color(0xFF1A1B24) else Color(0xFFF3F4F6)
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
