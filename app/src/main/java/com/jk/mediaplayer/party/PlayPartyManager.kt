@@ -106,7 +106,13 @@ data class RemotePartyPrepare(
     val positionMs: Long,
     val autoPlay: Boolean,
     val isExtensionTrack: Boolean,
-    val volume: PartyVolumeState?
+    val volume: PartyVolumeState?,
+    val fileExt: String = "mp3"
+)
+
+data class PartyStartSlot(
+    val prepareId: String,
+    val startAtMs: Long
 )
 
 data class RemotePartyPlayAt(
@@ -138,7 +144,9 @@ object PlayPartyManager {
     private const val NSD_TYPE = "_jkparty._tcp."
     private const val ROOM_STALE_MS = 6_000L
     private const val READY_BARRIER_TIMEOUT_MS = 5_500L
-    private const val SCHEDULED_START_LEAD_MS = 380L
+    private const val WARM_BARRIER_TIMEOUT_MS = 2_500L
+    private const val SCHEDULED_START_LEAD_MS = 280L
+    private const val WARM_SYNC_LEAD_MS = 180L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -174,10 +182,13 @@ object PlayPartyManager {
     private var hostStateProvider: (() -> Triple<AudioItem?, Boolean, Long>)? = null
     private var hostVolumeProvider: (() -> PartyVolumeState)? = null
 
-    // Ready-barrier tracking on Host
+    // Ready-barrier & warm-start barrier tracking on Host
     @Volatile private var activePrepareId: String = ""
     private val readyGuestsForActivePrepare = Collections.synchronizedSet(HashSet<String>())
     @Volatile private var activePrepareDeferred: CompletableDeferred<Unit>? = null
+    @Volatile private var activeWarmPrepareId: String = ""
+    private val warmGuestsForActivePrepare = Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var activeWarmDeferred: CompletableDeferred<Unit>? = null
 
     // Guest runtime
     private var guestSocket: Socket? = null
@@ -189,6 +200,7 @@ object PlayPartyManager {
     @Volatile private var lastFastSyncBoostMs: Long = 0L
     private var onRemotePrepare: ((RemotePartyPrepare) -> Unit)? = null
     private var onRemotePlayAt: ((RemotePartyPlayAt) -> Unit)? = null
+    private var onRemoteSyncStart: ((RemotePartyPlayAt) -> Unit)? = null
     private var onRemoteControl: ((RemotePartyControl) -> Unit)? = null
     private var onRemoteVolume: ((PartyVolumeState) -> Unit)? = null
     private var onGuestEnded: ((String) -> Unit)? = null
@@ -327,13 +339,15 @@ object PlayPartyManager {
         track: AudioItem,
         positionMs: Long,
         autoPlay: Boolean
-    ): Long {
-        if (_partyState.value.role != PartyRole.HOST) return 0L
+    ): PartyStartSlot {
+        if (_partyState.value.role != PartyRole.HOST) return PartyStartSlot("", 0L)
         hostedTrackMap[track.id] = track
 
         val prepareId = UUID.randomUUID().toString().take(8)
         activePrepareId = prepareId
         readyGuestsForActivePrepare.clear()
+        activeWarmPrepareId = prepareId
+        warmGuestsForActivePrepare.clear()
         val deferred = CompletableDeferred<Unit>()
         activePrepareDeferred = deferred
 
@@ -343,7 +357,7 @@ object PlayPartyManager {
 
         if (guestsMap.isEmpty()) {
             activePrepareDeferred = null
-            return System.currentTimeMillis()
+            return PartyStartSlot(prepareId, System.currentTimeMillis())
         }
 
         withContext(Dispatchers.IO) {
@@ -364,7 +378,54 @@ object PlayPartyManager {
                 .put("startAtServerMs", startAt)
             scope.launch { broadcastJsonToGuests(playAtMsg) }
         }
-        return startAt
+        return PartyStartSlot(prepareId, startAt)
+    }
+
+    /**
+     * Phase 2 warm-start barrier: waits until all guests report that their LibVLC AudioTrack
+     * has decoded its first frame (`warm`), then broadcasts a synchronized `sync_start`
+     * timestamp so Host and Guests execute `seekTo(0)` simultaneously on warm pipelines.
+     */
+    suspend fun awaitWarmSyncStart(prepareId: String, positionMs: Long = 0L): Long {
+        if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty() || prepareId.isBlank()) {
+            return System.currentTimeMillis()
+        }
+        val deferred = CompletableDeferred<Unit>()
+        activeWarmDeferred = deferred
+        // Check immediately in case guests already reported warm while Host was warming up
+        checkWarmBarrierSatisfied()
+        withContext(Dispatchers.IO) {
+            withTimeoutOrNull(WARM_BARRIER_TIMEOUT_MS) {
+                deferred.await()
+            }
+        }
+        activeWarmDeferred = null
+
+        val syncAt = System.currentTimeMillis() + WARM_SYNC_LEAD_MS
+        lastFastSyncBoostMs = System.currentTimeMillis()
+        val syncMsg = JSONObject()
+            .put("type", "sync_start")
+            .put("prepareId", prepareId)
+            .put("positionMs", positionMs.coerceAtLeast(0L))
+            .put("startAtServerMs", syncAt)
+        scope.launch { broadcastJsonToGuests(syncMsg) }
+        return syncAt
+    }
+
+    fun notifyGuestWarm(prepareId: String) {
+        if (_partyState.value.role != PartyRole.GUEST || prepareId.isBlank()) return
+        val writer = guestWriter ?: return
+        scope.launch {
+            sendJsonLine(writer, JSONObject().put("type", "warm").put("prepareId", prepareId))
+        }
+    }
+
+    private fun checkWarmBarrierSatisfied() {
+        val def = activeWarmDeferred ?: return
+        val connectedIds = guestsMap.keys
+        if (connectedIds.isEmpty() || connectedIds.all { warmGuestsForActivePrepare.contains(it) }) {
+            def.complete(Unit)
+        }
     }
 
     fun broadcastHostControl(trackId: Long, isPlaying: Boolean, positionMs: Long, forceSeek: Boolean = false) {
@@ -414,6 +475,9 @@ object PlayPartyManager {
             put("duration", track.duration)
             put("isExt", MusicExtensionManager.isExtensionPath(track.path))
             put("extPath", if (MusicExtensionManager.isExtensionPath(track.path)) track.path else "")
+            val rawExt = track.path.substringAfterLast('.', "").lowercase()
+                .takeIf { it.length in 2..5 && it.all { ch -> ch.isLetterOrDigit() } } ?: "mp3"
+            put("fileExt", rawExt)
             put("artUrl", track.onlineArtUrl ?: "")
             put("formatBadge", track.formatBadge)
             put("positionMs", positionMs.coerceAtLeast(0L))
@@ -562,6 +626,9 @@ object PlayPartyManager {
         activePrepareDeferred?.cancel()
         activePrepareDeferred = null
         readyGuestsForActivePrepare.clear()
+        activeWarmDeferred?.cancel()
+        activeWarmDeferred = null
+        warmGuestsForActivePrepare.clear()
 
         appContext?.let { unregisterNsdService(it) }
 
@@ -597,10 +664,16 @@ object PlayPartyManager {
      * Downloads and caches a Host's local audio track onto the Guest's cache directory
      * so LibVLC plays from local storage with 0ms LAN jitter and instant seek accuracy.
      */
-    suspend fun cachePartyAudioFile(context: Context, trackId: Long, httpUrl: String): String? = withContext(Dispatchers.IO) {
+    suspend fun cachePartyAudioFile(
+        context: Context,
+        trackId: Long,
+        httpUrl: String,
+        fileExt: String = "mp3"
+    ): String? = withContext(Dispatchers.IO) {
         val cacheDir = File(context.cacheDir, "party_cache")
         if (!cacheDir.exists()) cacheDir.mkdirs()
-        val target = File(cacheDir, "track_$trackId.audio")
+        val safeExt = fileExt.lowercase().filter { it.isLetterOrDigit() }.takeIf { it.length in 2..5 } ?: "mp3"
+        val target = File(cacheDir, "track_${trackId}.$safeExt")
         if (target.exists() && target.length() > 1024L) {
             return@withContext target.absolutePath
         }
@@ -919,6 +992,13 @@ object PlayPartyManager {
                             checkReadyBarrierSatisfied()
                         }
                     }
+                    "warm" -> {
+                        val prepId = msg.optString("prepareId")
+                        if (prepId.isNotBlank() && prepId == activeWarmPrepareId) {
+                            warmGuestsForActivePrepare.add(id)
+                            checkWarmBarrierSatisfied()
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -927,6 +1007,7 @@ object PlayPartyManager {
                 guestsMap.remove(guestId)
                 updateHostGuestSnapshot()
                 checkReadyBarrierSatisfied()
+                checkWarmBarrierSatisfied()
             }
             try { socket.close() } catch (_: Exception) {}
         }
@@ -1088,6 +1169,7 @@ object PlayPartyManager {
                         val duration = msg.optLong("duration", 0L)
                         val isExt = msg.optBoolean("isExt", false)
                         val extPath = msg.optString("extPath", "")
+                        val fileExt = msg.optString("fileExt", "mp3")
                         val remoteArtUrl = msg.optString("artUrl", "").takeIf { it.isNotBlank() }
                         val formatBadge = msg.optString("formatBadge", "Play Party")
                         val positionMs = msg.optLong("positionMs", 0L)
@@ -1125,7 +1207,8 @@ object PlayPartyManager {
                             positionMs = positionMs,
                             autoPlay = autoPlay,
                             isExtensionTrack = isExt,
-                            volume = vol
+                            volume = vol,
+                            fileExt = fileExt
                         )
                         withContext(Dispatchers.Main) {
                             onRemotePrepare?.invoke(prep)
@@ -1140,6 +1223,17 @@ object PlayPartyManager {
                         )
                         withContext(Dispatchers.Main) {
                             onRemotePlayAt?.invoke(playAt)
+                        }
+                    }
+                    "sync_start" -> {
+                        val syncStart = RemotePartyPlayAt(
+                            prepareId = msg.optString("prepareId"),
+                            positionMs = msg.optLong("positionMs", 0L),
+                            startAtServerMs = msg.optLong("startAtServerMs", System.currentTimeMillis()),
+                            estimatedOffsetMs = guestClockOffsetMs
+                        )
+                        withContext(Dispatchers.Main) {
+                            onRemoteSyncStart?.invoke(syncStart)
                         }
                     }
                     "control" -> {

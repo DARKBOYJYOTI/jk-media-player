@@ -102,6 +102,7 @@ class LibVlcController(
     private var lastPlayedPath: String = ""
     private var lastPlayedUri: Uri? = null
     var onEndReached: (() -> Unit)? = null
+    var onFirstAudioTick: (() -> Unit)? = null
     @Volatile var isSwitchingMedia: Boolean = false
     var hasEnded: Boolean = false
         private set
@@ -221,6 +222,9 @@ class LibVlcController(
                     _isBuffering.value = false
                     lastTimeChangedPosMs = pos
                     lastTimeChangedAtRealtimeMs = nowRt
+                    if (wasFirstFrame) {
+                        onFirstAudioTick?.invoke()
+                    }
                     if (awaitResyncFrame && resyncSeekJob?.isActive != true) {
                         awaitResyncFrame = false
                         resyncClearJob?.cancel()

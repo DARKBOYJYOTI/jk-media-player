@@ -125,9 +125,22 @@ class AudioPlayerService : Service() {
     private var consecutiveAutoSkipCount: Int = 0
     private var partyPrepareJob: Job? = null
     private var partyPlayAtJob: Job? = null
+    private var partyWarmFallbackJob: Job? = null
     @Volatile private var activeGuestPrepareId: String = ""
+    @Volatile private var activeGuestWarmPrepareId: String = ""
     @Volatile private var activeGuestTrackId: Long = 0L
     @Volatile private var lastGuestSyncSeekMs: Long = 0L
+    @Volatile private var partyWarmMuted: Boolean = false
+    @Volatile private var hostFirstAudioDeferred: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    private fun restorePartyWarmVolume() {
+        partyWarmFallbackJob?.cancel()
+        partyWarmFallbackJob = null
+        if (partyWarmMuted) {
+            partyWarmMuted = false
+            playerController?.setVolume(vlcVolume.value)
+        }
+    }
     private data class PreparedGuestMedia(
         val prepareId: String,
         val path: String,
@@ -201,6 +214,14 @@ class AudioPlayerService : Service() {
                     onTrackEnded()
                 }
             }
+            onFirstAudioTick = {
+                hostFirstAudioDeferred?.complete(Unit)
+                val warmId = activeGuestWarmPrepareId
+                if (warmId.isNotBlank()) {
+                    activeGuestWarmPrepareId = ""
+                    com.jk.mediaplayer.party.PlayPartyManager.notifyGuestWarm(warmId)
+                }
+            }
             onError = { msg ->
                 scope.launch(Dispatchers.Main) {
                     if (pendingFallbackUrl.isNullOrBlank()) {
@@ -235,9 +256,11 @@ class AudioPlayerService : Service() {
             volumeProvider = { currentPartyVolumeState() },
             onPrepare = { prep -> handleGuestPrepare(prep) },
             onPlayAt = { playAt -> handleGuestPlayAt(playAt) },
+            onSyncStart = { syncStart -> handleGuestSyncStart(syncStart) },
             onControl = { ctrl -> handleGuestControl(ctrl) },
             onVolume = { vol -> handleGuestVolume(vol) },
             onPartyClosedForGuest = { reason ->
+                restorePartyWarmVolume()
                 playerController?.setSpeed(1.0f)
                 com.jk.mediaplayer.ui.common.AppToast.show(reason)
             }
@@ -705,6 +728,9 @@ class AudioPlayerService : Service() {
         partyPrepareJob = null
         partyPlayAtJob?.cancel()
         partyPlayAtJob = null
+        hostFirstAudioDeferred?.cancel()
+        hostFirstAudioDeferred = null
+        restorePartyWarmVolume()
         playerController?.setSpeed(1.0f)
         if (!isExtTrack) {
             consecutiveAutoSkipCount = 0
@@ -774,14 +800,19 @@ class AudioPlayerService : Service() {
                     }
                     if (com.jk.mediaplayer.party.PlayPartyManager.hasConnectedGuests()) {
                         partyPrepareJob = scope.launch {
-                            val startAt = com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
-                                track = updatedTrack,
-                                positionMs = 0L,
-                                autoPlay = true
-                            )
-                            val waitMs = (startAt - System.currentTimeMillis()).coerceIn(0L, 2_000L)
-                            if (waitMs > 0L) delay(waitMs)
-                            if (_currentTrack.value?.id == updatedTrack.id) {
+                            try {
+                                val slot = com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
+                                    track = updatedTrack,
+                                    positionMs = 0L,
+                                    autoPlay = true
+                                )
+                                val waitMs = (slot.startAtMs - System.currentTimeMillis()).coerceIn(0L, 2_000L)
+                                if (waitMs > 0L) delay(waitMs)
+                                if (_currentTrack.value?.id != updatedTrack.id) return@launch
+                                val warmDef = kotlinx.coroutines.CompletableDeferred<Unit>()
+                                hostFirstAudioDeferred = warmDef
+                                partyWarmMuted = true
+                                playerController?.setVolume(0)
                                 playerController?.playMedia(
                                     resolved.streamUrl,
                                     Uri.parse(resolved.streamUrl),
@@ -791,6 +822,18 @@ class AudioPlayerService : Service() {
                                     headers,
                                     audioOnly = true
                                 )
+                                kotlinx.coroutines.withTimeoutOrNull(2_400L) { warmDef.await() }
+                                if (_currentTrack.value?.id != updatedTrack.id) return@launch
+                                val syncAt = com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, 0L)
+                                val syncWait = (syncAt - System.currentTimeMillis()).coerceIn(0L, 1_500L)
+                                if (syncWait > 0L) delay(syncWait)
+                                if (_currentTrack.value?.id == updatedTrack.id) {
+                                    playerController?.seekTo(0L)
+                                    restorePartyWarmVolume()
+                                }
+                            } finally {
+                                hostFirstAudioDeferred = null
+                                restorePartyWarmVolume()
                             }
                         }
                     } else {
@@ -816,20 +859,37 @@ class AudioPlayerService : Service() {
             playerController?.stop()
             updateTrackMetadataAndNotification(track, isPlaying = false)
             partyPrepareJob = scope.launch {
-                val startAt = com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
-                    track = track,
-                    positionMs = 0L,
-                    autoPlay = true
-                )
-                val waitMs = (startAt - System.currentTimeMillis()).coerceIn(0L, 2_000L)
-                if (waitMs > 0L) delay(waitMs)
-                if (_currentTrack.value?.id == track.id) {
+                try {
+                    val slot = com.jk.mediaplayer.party.PlayPartyManager.prepareAndAwaitBarrier(
+                        track = track,
+                        positionMs = 0L,
+                        autoPlay = true
+                    )
+                    val waitMs = (slot.startAtMs - System.currentTimeMillis()).coerceIn(0L, 2_000L)
+                    if (waitMs > 0L) delay(waitMs)
+                    if (_currentTrack.value?.id != track.id) return@launch
+                    val warmDef = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    hostFirstAudioDeferred = warmDef
+                    partyWarmMuted = true
+                    playerController?.setVolume(0)
                     playerController?.playMedia(
                         track.path,
                         track.uri,
                         audioOnly = true
                     )
                     updateTrackMetadataAndNotification(track, isPlaying = true)
+                    kotlinx.coroutines.withTimeoutOrNull(2_000L) { warmDef.await() }
+                    if (_currentTrack.value?.id != track.id) return@launch
+                    val syncAt = com.jk.mediaplayer.party.PlayPartyManager.awaitWarmSyncStart(slot.prepareId, 0L)
+                    val syncWait = (syncAt - System.currentTimeMillis()).coerceIn(0L, 1_500L)
+                    if (syncWait > 0L) delay(syncWait)
+                    if (_currentTrack.value?.id == track.id) {
+                        playerController?.seekTo(0L)
+                        restorePartyWarmVolume()
+                    }
+                } finally {
+                    hostFirstAudioDeferred = null
+                    restorePartyWarmVolume()
                 }
             }
             return
@@ -1085,7 +1145,9 @@ class AudioPlayerService : Service() {
     private fun handleGuestPrepare(prep: com.jk.mediaplayer.party.RemotePartyPrepare) {
         partyPrepareJob?.cancel()
         partyPlayAtJob?.cancel()
+        restorePartyWarmVolume()
         activeGuestPrepareId = prep.prepareId
+        activeGuestWarmPrepareId = ""
         activeGuestTrackId = prep.track.id
         preparedGuestMedia = null
         lastGuestSyncSeekMs = System.currentTimeMillis()
@@ -1105,6 +1167,7 @@ class AudioPlayerService : Service() {
             showNotification(prep.track, false)
             com.jk.mediaplayer.ui.common.AppToast.show("Extension not installed — online party song skipped")
             com.jk.mediaplayer.party.PlayPartyManager.notifyGuestReady(prep.prepareId)
+            com.jk.mediaplayer.party.PlayPartyManager.notifyGuestWarm(prep.prepareId)
             return
         }
 
@@ -1146,7 +1209,8 @@ class AudioPlayerService : Service() {
                 val cachedPath = com.jk.mediaplayer.party.PlayPartyManager.cachePartyAudioFile(
                     this@AudioPlayerService,
                     prep.track.id,
-                    prep.track.path
+                    prep.track.path,
+                    prep.fileExt
                 )
                 val playPath = cachedPath ?: prep.track.path
                 val playUri = if (cachedPath != null) Uri.fromFile(java.io.File(cachedPath)) else prep.track.uri
@@ -1194,6 +1258,10 @@ class AudioPlayerService : Service() {
             if (activeGuestPrepareId != playAt.prepareId) return@launch
             requestAudioFocus()
             lastGuestSyncSeekMs = System.currentTimeMillis()
+            // Silent warm-up so LibVLC opens decoder + AudioTrack before the synchronized seekTo(0).
+            activeGuestWarmPrepareId = playAt.prepareId
+            partyWarmMuted = true
+            playerController?.setVolume(0)
             playerController?.playMedia(
                 media.path,
                 media.uri,
@@ -1203,6 +1271,32 @@ class AudioPlayerService : Service() {
                 media.headers,
                 audioOnly = true
             )
+            // Safety fallback: restore volume automatically if an older Host doesn't send sync_start.
+            partyWarmFallbackJob?.cancel()
+            partyWarmFallbackJob = scope.launch {
+                delay(2_800L)
+                restorePartyWarmVolume()
+            }
+        }
+    }
+
+    private fun handleGuestSyncStart(syncStart: com.jk.mediaplayer.party.RemotePartyPlayAt) {
+        if (syncStart.prepareId != activeGuestPrepareId) return
+        partyWarmFallbackJob?.cancel()
+        partyWarmFallbackJob = null
+        partyPlayAtJob?.cancel()
+        partyPlayAtJob = scope.launch {
+            try {
+                val localTargetMs = syncStart.startAtServerMs - syncStart.estimatedOffsetMs
+                val waitMs = (localTargetMs - System.currentTimeMillis()).coerceIn(0L, 1_500L)
+                if (waitMs > 0L) delay(waitMs)
+                if (activeGuestPrepareId != syncStart.prepareId) return@launch
+                lastGuestSyncSeekMs = System.currentTimeMillis()
+                playerController?.seekTo(syncStart.positionMs)
+                restorePartyWarmVolume()
+            } finally {
+                restorePartyWarmVolume()
+            }
         }
     }
 
@@ -1229,6 +1323,7 @@ class AudioPlayerService : Service() {
 
         val now = System.currentTimeMillis()
         if (ctrl.forceSeek) {
+            restorePartyWarmVolume()
             lastGuestSyncSeekMs = now
             playerController?.seekTo(targetPos)
             return
