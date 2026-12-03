@@ -139,6 +139,8 @@ class LibVlcController(
     private var resyncClearJob: kotlinx.coroutines.Job? = null
     private var awaitResyncFrame: Boolean = false
     private var hasEverPlayed: Boolean = false
+    // First TimeChanged>0 of this media. hasEverPlayed can't be used: Playing sets it before any TimeChanged.
+    private var firstTimeChangedSeen: Boolean = false
     private var playbackStartTimeMs: Long = 0L
 
     private val playerEventListener = MediaPlayer.EventListener { event ->
@@ -232,7 +234,8 @@ class LibVlcController(
                         seekLatencyEmaMs = if (seekLatencyEmaMs == 0L) lat else (seekLatencyEmaMs * 2L + lat) / 3L
                         seekMeasureRt = 0L
                     }
-                    if (wasFirstFrame) {
+                    if (!firstTimeChangedSeen) {
+                        firstTimeChangedSeen = true
                         onFirstAudioTick?.invoke()
                     }
                     if (awaitResyncFrame && resyncSeekJob?.isActive != true) {
@@ -666,6 +669,7 @@ class LibVlcController(
         isSwitchingMedia = true
         hasEnded = false
         hasEverPlayed = false
+        firstTimeChangedSeen = false
         pendingSeekTargetMs = null
         lastTimeChangedPosMs = -1L
         lastTimeChangedAtRealtimeMs = 0L

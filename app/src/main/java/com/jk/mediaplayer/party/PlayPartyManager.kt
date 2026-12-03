@@ -147,7 +147,7 @@ object PlayPartyManager {
     private const val READY_BARRIER_TIMEOUT_MS = 5_500L
     private const val WARM_BARRIER_TIMEOUT_MS = 900L
     private const val SCHEDULED_START_LEAD_MS = 240L
-    private const val WARM_SYNC_LEAD_MS = 160L
+    private const val WARM_SYNC_LEAD_MS = 350L
     private const val SEEK_BROADCAST_DEBOUNCE_MS = 90L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -394,7 +394,11 @@ object PlayPartyManager {
      * has decoded its first frame (`warm`), then broadcasts a synchronized `sync_start`
      * timestamp so Host and Guests execute `seekTo(0)` simultaneously on warm pipelines.
      */
-    suspend fun awaitWarmSyncStart(prepareId: String, positionMs: Long = 0L): Long {
+    suspend fun awaitWarmSyncStart(
+        prepareId: String,
+        positionMs: Long = 0L,
+        livePositionProvider: (() -> Long)? = null
+    ): Long {
         if (_partyState.value.role != PartyRole.HOST || guestsMap.isEmpty() || prepareId.isBlank()) {
             return System.currentTimeMillis()
         }
@@ -411,10 +415,17 @@ object PlayPartyManager {
 
         val syncAt = System.currentTimeMillis() + WARM_SYNC_LEAD_MS
         lastFastSyncBoostMs = System.currentTimeMillis()
+        // positionMs in sync_start = host position AT syncAt. Read it fresh (after the barrier wait),
+        // not before: a stale value put guests ~1s behind.
+        val posAtSync = if (livePositionProvider != null) {
+            withContext(Dispatchers.Main) { livePositionProvider() } + WARM_SYNC_LEAD_MS
+        } else {
+            positionMs
+        }
         val syncMsg = JSONObject()
             .put("type", "sync_start")
             .put("prepareId", prepareId)
-            .put("positionMs", positionMs.coerceAtLeast(0L))
+            .put("positionMs", posAtSync.coerceAtLeast(0L))
             .put("startAtServerMs", syncAt)
         scope.launch { broadcastJsonToGuests(syncMsg) }
         return syncAt
