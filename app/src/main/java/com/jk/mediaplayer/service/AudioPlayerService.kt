@@ -854,7 +854,10 @@ class AudioPlayerService : Service() {
                     }
                     com.jk.mediaplayer.extensions.MusicExtensionManager.parseExtensionPath(updatedTrack.path)
                         ?.second
-                        ?.let { remoteId -> prefsManager.recordExtensionTrackPlayed(remoteId) }
+                        ?.let { remoteId ->
+                            prefsManager.recordExtensionTrackPlayed(remoteId)
+                            prefsManager.recordOnlinePlay(updatedTrack)
+                        }
                     maybePopulateExtensionRadioQueue(updatedTrack)
                 }
             }

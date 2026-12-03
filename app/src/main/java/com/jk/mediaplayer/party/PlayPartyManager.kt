@@ -225,8 +225,26 @@ object PlayPartyManager {
         val writer: BufferedWriter
     )
 
+    private const val PREFS_NAME = "jk_player_prefs"
+    private const val VOLUME_SYNC_PREF_KEY = "party_volume_sync_enabled"
+
+    /** Loads the saved "Sync Volume with Guests" choice (default: off). */
+    fun restoreVolumeSyncPref(context: Context) {
+        val saved = try {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(VOLUME_SYNC_PREF_KEY, false)
+        } catch (_: Exception) {
+            false
+        }
+        _isVolumeSyncEnabled.value = saved
+    }
+
     fun setVolumeSyncEnabled(enabled: Boolean) {
         _isVolumeSyncEnabled.value = enabled
+        try {
+            appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                ?.edit()?.putBoolean(VOLUME_SYNC_PREF_KEY, enabled)?.apply()
+        } catch (_: Exception) {}
         if (enabled && _partyState.value.role == PartyRole.HOST) {
             hostVolumeProvider?.invoke()?.let { broadcastHostVolume(it) }
         }
@@ -266,6 +284,7 @@ object PlayPartyManager {
         onPartyClosedForGuest: (String) -> Unit
     ) {
         appContext = context.applicationContext
+        restoreVolumeSyncPref(context)
         hostStateProvider = hostProvider
         hostVolumeProvider = volumeProvider
         onRemotePrepare = onPrepare
@@ -298,6 +317,7 @@ object PlayPartyManager {
     fun startHosting(context: Context, hostName: String): Boolean {
         val ctx = context.applicationContext
         appContext = ctx
+        restoreVolumeSyncPref(ctx)
         stopPartyInternal(notifyGuests = true)
 
         val cleanName = hostName.trim().ifBlank { "Host" }
@@ -574,6 +594,7 @@ object PlayPartyManager {
     ) {
         val ctx = context.applicationContext
         appContext = ctx
+        restoreVolumeSyncPref(ctx)
         stopPartyInternal(notifyGuests = true)
 
         val cleanName = guestName.trim().ifBlank { "Guest" }
@@ -672,7 +693,6 @@ object PlayPartyManager {
         idleHostJob?.cancel(); idleHostJob = null
         guestPingJob?.cancel(); guestPingJob = null
         guestReadJob?.cancel(); guestReadJob = null
-        _isVolumeSyncEnabled.value = false
 
         activePrepareDeferred?.cancel()
         activePrepareDeferred = null
@@ -796,6 +816,7 @@ object PlayPartyManager {
     fun startRoomDiscovery(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
+        restoreVolumeSyncPref(ctx)
         discoveryRefCount++
         if (discoveryJob?.isActive == true) return
 

@@ -8,6 +8,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import com.jk.mediaplayer.model.CustomPlaylist
 
+/** One online (extension) track the user has played, used to learn taste for Quick Picks. */
+data class OnlineTasteEntry(
+    val path: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val artUrl: String,
+    val folderName: String,
+    val formatBadge: String,
+    val plays: Int,
+    val lastPlayedAt: Long
+)
+
 enum class VideoSortField {
     NAME, DATE, SIZE
 }
@@ -1133,6 +1147,70 @@ fun clearMetadataCache() {
         existing.add(0, trimmed)
         val capped = existing.take(12)
         prefs.edit().putString("recent_extension_track_ids", capped.joinToString("\n")).apply()
+    }
+
+    /** Records an online play (rolling cap 80) so Quick Picks can learn artist/track affinity. */
+    fun recordOnlinePlay(track: com.jk.mediaplayer.model.AudioItem) {
+        if (track.path.isBlank() || track.title.isBlank()) return
+        val now = System.currentTimeMillis()
+        val list = getOnlineTasteHistory().toMutableList()
+        val idx = list.indexOfFirst { it.path == track.path }
+        val prev = if (idx >= 0) list.removeAt(idx) else null
+        list.add(
+            0,
+            OnlineTasteEntry(
+                path = track.path,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.duration,
+                artUrl = track.onlineArtUrl.orEmpty(),
+                folderName = track.folderName,
+                formatBadge = track.formatBadge,
+                plays = (prev?.plays ?: 0) + 1,
+                lastPlayedAt = now
+            )
+        )
+        val arr = org.json.JSONArray()
+        list.take(80).forEach { e ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("p", e.path).put("t", e.title).put("a", e.artist).put("al", e.album)
+                    .put("d", e.durationMs).put("u", e.artUrl).put("f", e.folderName)
+                    .put("b", e.formatBadge).put("n", e.plays).put("l", e.lastPlayedAt)
+            )
+        }
+        prefs.edit().putString("online_taste_history", arr.toString()).apply()
+    }
+
+    fun getOnlineTasteHistory(): List<OnlineTasteEntry> {
+        val raw = prefs.getString("online_taste_history", null) ?: return emptyList()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val out = ArrayList<OnlineTasteEntry>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val path = o.optString("p")
+                if (path.isBlank()) continue
+                out.add(
+                    OnlineTasteEntry(
+                        path = path,
+                        title = o.optString("t"),
+                        artist = o.optString("a"),
+                        album = o.optString("al"),
+                        durationMs = o.optLong("d", 0L),
+                        artUrl = o.optString("u"),
+                        folderName = o.optString("f"),
+                        formatBadge = o.optString("b"),
+                        plays = o.optInt("n", 1).coerceAtLeast(1),
+                        lastPlayedAt = o.optLong("l", 0L)
+                    )
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     fun getRecentExtensionTrackIds(): List<String> {

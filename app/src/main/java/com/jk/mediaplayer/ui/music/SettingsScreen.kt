@@ -988,6 +988,10 @@ private fun PlayPartySettingsPageContent(
 ) {
     val context = LocalContext.current
     val isVolumeSyncEnabled by com.jk.mediaplayer.party.PlayPartyManager.isVolumeSyncEnabled.collectAsState()
+    val volumeSyncContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.jk.mediaplayer.party.PlayPartyManager.restoreVolumeSyncPref(volumeSyncContext)
+    }
     val partyState by com.jk.mediaplayer.party.PlayPartyManager.partyState.collectAsState()
     val discoveredRooms by com.jk.mediaplayer.party.PlayPartyManager.discoveredRooms.collectAsState()
 

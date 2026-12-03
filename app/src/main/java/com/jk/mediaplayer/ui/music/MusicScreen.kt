@@ -1397,10 +1397,11 @@ fun HomeSectionView(
             .filter { it.isNotBlank() && it != "<unknown>" && !it.equals("Unknown Artist", ignoreCase = true) }
             .distinct()
             .take(6)
-        val fresh = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchHomeMix(
+        val fresh = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchPersonalizedMix(
             context = context,
             seedTrackIds = seedIds,
             seedQueries = tasteArtists,
+            history = prefsManager.getOnlineTasteHistory(),
             refreshNonce = refreshSeed
         )
         if (fresh.isNotEmpty()) {

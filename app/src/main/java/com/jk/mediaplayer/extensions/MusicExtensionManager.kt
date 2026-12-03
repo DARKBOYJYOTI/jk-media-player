@@ -10,6 +10,8 @@ import com.jk.mediaplayer.data.AppUpdateChecker
 import com.jk.mediaplayer.data.PreferencesManager
 import com.jk.mediaplayer.model.AudioItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -395,6 +397,168 @@ object MusicExtensionManager {
             merged.addAll(tracks)
         }
         merged.distinctBy { it.path }
+    }
+
+
+    private fun itemFromTaste(e: com.jk.mediaplayer.data.OnlineTasteEntry): AudioItem? {
+        val parsed = parseExtensionPath(e.path) ?: return null
+        val (authority, remoteId) = parsed
+        val syntheticId = -kotlin.math.abs("$authority:$remoteId".hashCode().toLong()).coerceAtLeast(1L)
+        return AudioItem(
+            id = syntheticId,
+            title = e.title,
+            artist = e.artist.ifBlank { "Unknown Artist" },
+            album = e.album,
+            duration = e.durationMs,
+            path = e.path,
+            uri = Uri.parse(e.path),
+            albumArtUri = null,
+            onlineArtUrl = e.artUrl.takeIf { it.isNotBlank() },
+            folderName = e.folderName,
+            folderPath = "",
+            formatBadge = e.formatBadge,
+            isFavorite = false,
+            dateAdded = 0L
+        )
+    }
+
+    /**
+     * YT-Music-style personalized Online Mix, built client-side on top of extension APIs.
+     *
+     * Three pools, each with a different emotional job:
+     *  - Familiar  (F): tracks you already love, weighted by plays with a 14-day recency decay.
+     *  - Similar   (S): "related" radio from a spread of seeds (latest play + an old favourite +
+     *                   an older taste) and tracks by artists in your local library.
+     *  - Discovery (D): the extension's home mix and artists outside your usual top artists.
+     *
+     * Pages of 4 follow a pacing plan: page 1 opens with a sure-hit (instant recognition = reward)
+     * then drifts toward discovery (variable reward keeps you swiping). Max 2 tracks per artist,
+     * never the same artist twice in one page, never the last few songs you just heard.
+     */
+    suspend fun fetchPersonalizedMix(
+        context: Context,
+        seedTrackIds: List<String>,
+        seedQueries: List<String>,
+        history: List<com.jk.mediaplayer.data.OnlineTasteEntry>,
+        refreshNonce: Int
+    ): List<AudioItem> = withContext(Dispatchers.IO) {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return@withContext emptyList()
+
+        val rnd = java.util.Random(refreshNonce * 7919L + 13L)
+        val now = System.currentTimeMillis()
+        val halfLifeMs = 14.0 * 24.0 * 3600.0 * 1000.0
+        fun weightOf(e: com.jk.mediaplayer.data.OnlineTasteEntry): Double =
+            e.plays * Math.exp(-(now - e.lastPlayedAt).coerceAtLeast(0L).toDouble() / halfLifeMs)
+
+        val sorted = history.sortedByDescending { weightOf(it) }
+        val latest = history.maxByOrNull { it.lastPlayedAt }
+        val recentKeys = history.sortedByDescending { it.lastPlayedAt }.take(3)
+            .map { it.title.trim().lowercase() }.toSet()
+        val topArtists = sorted.take(8)
+            .map { it.artist.trim().lowercase() }
+            .filter { it.isNotBlank() && it != "unknown artist" }
+            .toSet()
+        val historyPaths = history.map { it.path }.toSet()
+
+        // Seed spread: what you play now + an old favourite + an older taste (avoids a one-note feed).
+        val seeds = LinkedHashMap<String, com.jk.mediaplayer.data.OnlineTasteEntry>()
+        latest?.let { seeds[it.path] = it }
+        val favPool = sorted.take(8).filter { it.path !in seeds }
+        if (favPool.isNotEmpty()) favPool[rnd.nextInt(favPool.size)].let { seeds[it.path] = it }
+        val oldPool = sorted.drop(8).filter { it.path !in seeds }
+        if (oldPool.isNotEmpty()) oldPool[rnd.nextInt(oldPool.size)].let { seeds[it.path] = it }
+
+        val (homeTracks, relatedTracks, libraryTracks) = coroutineScope {
+            val homeD = async { fetchHomeMix(context, seedTrackIds, seedQueries, refreshNonce) }
+            val relatedD = seeds.values.map { e -> async { fetchRelatedTracks(context, e.path) } }
+            val libraryD = seedQueries.shuffled(rnd).take(2).map { q ->
+                async { searchEnabledExtensions(context, q).flatMap { it.tracks }.take(6) }
+            }
+            Triple(
+                homeD.await(),
+                relatedD.flatMap { it.await() },
+                libraryD.flatMap { it.await() }
+            )
+        }
+
+        fun artistOf(t: AudioItem) = t.artist.trim().lowercase()
+        fun keyOf(t: AudioItem) = t.title.trim().lowercase()
+
+        val familiar = ArrayList<AudioItem>(
+            sorted.filter { it !== latest }.take(14).shuffled(rnd).mapNotNull { itemFromTaste(it) }
+        )
+        val newOnly = { t: AudioItem -> t.path !in historyPaths }
+        val similar = ArrayList<AudioItem>(
+            (relatedTracks.shuffled(rnd) + libraryTracks.shuffled(rnd)).filter(newOnly).distinctBy { it.path }
+        )
+        val similarPaths = similar.map { it.path }.toSet()
+        val discovery = ArrayList<AudioItem>(
+            (homeTracks.filter(newOnly) + similar.filter { artistOf(it) !in topArtists })
+                .distinctBy { it.path }
+                .shuffled(rnd)
+        )
+        // Keep pools meaningful even if filtering removed everything.
+        if (similar.isEmpty()) similar.addAll(relatedTracks.distinctBy { it.path })
+        if (discovery.isEmpty()) discovery.addAll(homeTracks.distinctBy { it.path })
+        if (similarPaths.isEmpty() && similar.isEmpty() && discovery.isEmpty() && familiar.isEmpty()) {
+            return@withContext emptyList()
+        }
+
+        val used = HashSet<String>(recentKeys)
+        val artistCount = HashMap<String, Int>()
+        fun take(pool: MutableList<AudioItem>, pageArtists: Set<String>, cap: Int): AudioItem? {
+            var i = 0
+            while (i < pool.size) {
+                val t = pool[i]
+                if (keyOf(t) in used) { pool.removeAt(i); continue }
+                val a = artistOf(t)
+                if ((artistCount[a] ?: 0) >= cap || a in pageArtists) { i++; continue }
+                pool.removeAt(i)
+                return t
+            }
+            return null
+        }
+
+        // F = familiar hit, S = similar, D = discovery. Opens safe, drifts toward surprise.
+        val plan = listOf("FSSD", "SDFD", "DSDF", "SDDS", "FDSD", "DSDS")
+        val result = ArrayList<AudioItem>(24)
+        for ((pageIndex, page) in plan.withIndex()) {
+            val pageArtists = HashSet<String>()
+            val pageItems = ArrayList<AudioItem>(4)
+            for (slot in page) {
+                val order = when (slot) {
+                    'F' -> listOf(familiar, similar, discovery)
+                    'S' -> listOf(similar, discovery, familiar)
+                    else -> listOf(discovery, similar, familiar)
+                }
+                var picked: AudioItem? = null
+                for (pool in order) {
+                    picked = take(pool, pageArtists, 2)
+                    if (picked != null) break
+                }
+                picked?.let {
+                    pageItems.add(it)
+                    used.add(keyOf(it))
+                    pageArtists.add(artistOf(it))
+                    artistCount[artistOf(it)] = (artistCount[artistOf(it)] ?: 0) + 1
+                }
+            }
+            if (pageIndex > 0) pageItems.shuffle(rnd) // page 1 keeps the hook first
+            result.addAll(pageItems)
+        }
+        // Top up with a looser artist cap if pools were thin.
+        if (result.size < 24) {
+            for (pool in listOf(similar, discovery, familiar)) {
+                while (result.size < 24) {
+                    val t = take(pool, emptySet(), 3) ?: break
+                    result.add(t)
+                    used.add(keyOf(t))
+                    artistCount[artistOf(t)] = (artistCount[artistOf(t)] ?: 0) + 1
+                }
+            }
+        }
+        if (result.isEmpty()) homeTracks.take(24) else result.take(24)
     }
 
     private fun isSafeStreamUrl(url: String): Boolean {
