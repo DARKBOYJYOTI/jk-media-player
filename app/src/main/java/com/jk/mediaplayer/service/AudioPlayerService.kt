@@ -130,6 +130,10 @@ class AudioPlayerService : Service() {
     @Volatile private var activeGuestWarmPrepareId: String = ""
     @Volatile private var activeGuestTrackId: Long = 0L
     @Volatile private var lastGuestSyncSeekMs: Long = 0L
+    // prepareId whose media this guest already started (play_at / join / late self-start).
+    @Volatile private var guestStartedPrepareId: String = ""
+    // Right after a scheduled start, host control msgs race the Playing event: ignore briefly.
+    @Volatile private var guestStartGraceUntilMs: Long = 0L
     @Volatile private var partyWarmMuted: Boolean = false
     @Volatile private var hostFirstAudioDeferred: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
@@ -1175,6 +1179,7 @@ class AudioPlayerService : Service() {
         restorePartyWarmVolume()
         activeGuestPrepareId = prep.prepareId
         activeGuestWarmPrepareId = ""
+        guestStartedPrepareId = ""
         activeGuestTrackId = prep.track.id
         preparedGuestMedia = null
         lastGuestSyncSeekMs = System.currentTimeMillis()
@@ -1258,6 +1263,7 @@ class AudioPlayerService : Service() {
                     if (activeGuestPrepareId != prep.prepareId) return@withContext
                     requestAudioFocus()
                     lastGuestSyncSeekMs = System.currentTimeMillis()
+                    guestStartedPrepareId = prep.prepareId
                     playerController?.playMedia(
                         media.path,
                         media.uri,
@@ -1287,6 +1293,7 @@ class AudioPlayerService : Service() {
             lastGuestSyncSeekMs = System.currentTimeMillis()
             // Silent warm-up so LibVLC opens decoder + AudioTrack before the synchronized seekTo(0).
             activeGuestWarmPrepareId = playAt.prepareId
+            guestStartedPrepareId = playAt.prepareId
             partyWarmMuted = true
             playerController?.setVolume(0)
             playerController?.playMedia(
@@ -1332,6 +1339,7 @@ class AudioPlayerService : Service() {
                 restorePartyWarmVolume()
                 if (realign) {
                     lastGuestSyncSeekMs = System.currentTimeMillis()
+                    guestStartGraceUntilMs = lastGuestSyncSeekMs + 700L
                     playerController?.play()
                 }
             } finally {
@@ -1353,6 +1361,31 @@ class AudioPlayerService : Service() {
             ((System.currentTimeMillis() + ctrl.estimatedOffsetMs) - ctrl.serverTimeMs).coerceAtLeast(0L)
         } else 0L
         val targetPos = (ctrl.positionMs + elapsedMs).coerceAtLeast(0L)
+
+        // Late guest: its download finished after the host already sent play_at, so it never
+        // started (silent). Start now from the host's live position instead of staying silent.
+        val lateMedia = preparedGuestMedia
+        if (ctrl.isPlaying &&
+            lateMedia != null &&
+            lateMedia.prepareId == activeGuestPrepareId &&
+            guestStartedPrepareId != activeGuestPrepareId
+        ) {
+            guestStartedPrepareId = activeGuestPrepareId
+            requestAudioFocus()
+            lastGuestSyncSeekMs = System.currentTimeMillis()
+            guestStartGraceUntilMs = lastGuestSyncSeekMs + 700L
+            playerController?.playMedia(
+                lateMedia.path,
+                lateMedia.uri,
+                targetPos,
+                null,
+                null,
+                lateMedia.headers,
+                audioOnly = true
+            )
+            return
+        }
+        if (!ctrl.forceSeek && System.currentTimeMillis() < guestStartGraceUntilMs) return
         val currentlyPlaying = playerController?.isPlaying?.value == true
 
         val now = System.currentTimeMillis()

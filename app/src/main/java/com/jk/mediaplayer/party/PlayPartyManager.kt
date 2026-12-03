@@ -368,9 +368,16 @@ object PlayPartyManager {
             return PartyStartSlot(prepareId, System.currentTimeMillis())
         }
 
+        // Guests download the whole file for local tracks: give big files proportionally longer.
+        val barrierTimeoutMs = if (MusicExtensionManager.isExtensionPath(track.path)) {
+            READY_BARRIER_TIMEOUT_MS
+        } else {
+            val mb = try { File(track.path).length() / 1_048_576L } catch (_: Exception) { 0L }
+            (READY_BARRIER_TIMEOUT_MS + mb * 400L).coerceAtMost(20_000L)
+        }
         withContext(Dispatchers.IO) {
             broadcastJsonToGuests(json)
-            withTimeoutOrNull(READY_BARRIER_TIMEOUT_MS) {
+            withTimeoutOrNull(barrierTimeoutMs) {
                 deferred.await()
             }
         }
