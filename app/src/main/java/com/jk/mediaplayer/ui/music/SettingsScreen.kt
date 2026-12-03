@@ -173,7 +173,7 @@ fun SettingsScreen(
                             if (settingsCategory == "PLAY PARTY") {
                                 IconButton(onClick = { showPlayPartyHelpDialog = true }) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                        imageVector = Icons.Default.Info,
                                         contentDescription = "How to use Play Party",
                                         tint = textPrimary
                                     )
