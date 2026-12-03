@@ -123,6 +123,7 @@ class AudioPlayerService : Service() {
     private var pendingFallbackUrl: String? = null
     private var pendingFallbackHeaders: Map<String, String> = emptyMap()
     private var consecutiveAutoSkipCount: Int = 0
+    private var allowAutoSkipOnLoadFailure: Boolean = false
     private var partyPrepareJob: Job? = null
     private var partyPlayAtJob: Job? = null
     private var partyWarmFallbackJob: Job? = null
@@ -580,6 +581,7 @@ class AudioPlayerService : Service() {
     fun playTrackList(tracks: List<AudioItem>, startIndex: Int = 0, source: String? = null) {
         if (tracks.isEmpty()) return
         consecutiveAutoSkipCount = 0
+        allowAutoSkipOnLoadFailure = tracks.size > 1 && source != "Search"
         extensionRelatedJob?.cancel()
         fetchedRelatedSeeds.clear()
         _playlist.value = tracks
@@ -608,6 +610,7 @@ class AudioPlayerService : Service() {
 
     fun playTrack(track: AudioItem) {
         consecutiveAutoSkipCount = 0
+        allowAutoSkipOnLoadFailure = false
         val list = _playlist.value.toMutableList()
         val index = list.indexOfFirst { it.id == track.id }
         if (index != -1) {
@@ -626,6 +629,7 @@ class AudioPlayerService : Service() {
      */
     fun playTrackAt(index: Int, track: AudioItem? = null) {
         consecutiveAutoSkipCount = 0
+        allowAutoSkipOnLoadFailure = false
         val tracks = _playlist.value
         if (index in tracks.indices && (track == null || tracks[index].id == track.id)) {
             currentIndex = index
@@ -701,9 +705,12 @@ class AudioPlayerService : Service() {
      */
     private fun tryAutoSkipUnplayableTrack(toastMessage: String): Boolean {
         val tracks = _playlist.value
-        if (tracks.size <= 1) {
+        if (!allowAutoSkipOnLoadFailure || tracks.size <= 1) {
             consecutiveAutoSkipCount = 0
-            com.jk.mediaplayer.ui.common.AppToast.show(toastMessage)
+            com.jk.mediaplayer.ui.common.AppToast.show(
+                if (!allowAutoSkipOnLoadFailure) toastMessage.replace(" — skipping to next", "").replace(" — skipped online track", " — could not play online track")
+                else toastMessage
+            )
             return false
         }
         if (consecutiveAutoSkipCount >= tracks.size - 1) {
@@ -1526,6 +1533,7 @@ class AudioPlayerService : Service() {
         consecutiveAutoSkipCount = 0
         val tracks = _playlist.value
         if (tracks.isEmpty()) return
+        allowAutoSkipOnLoadFailure = tracks.size > 1
         if (tracks.size == 1) {
             if (repeatMode.value != 0) {
                 playerController?.seekTo(0L)

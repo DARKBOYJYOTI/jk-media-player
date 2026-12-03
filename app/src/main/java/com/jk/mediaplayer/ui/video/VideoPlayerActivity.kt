@@ -2912,7 +2912,7 @@ fun GestureVideoPlayerScreen(
                     .background(Color.Transparent)
             ) {
                 // 1. Top Action Bar Area (Gradient scrim only at top, center stays bright)
-                if (!isLocked || isPortrait) {
+                if (!isLocked) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -2998,6 +2998,44 @@ fun GestureVideoPlayerScreen(
                             }
                         }
 
+                    }
+                }
+
+                // Portrait Locked State: floating Unlock button above navigation bar
+                if (isLocked && isPortrait) {
+                    Surface(
+                        onClick = {
+                            isLocked = false
+                            showUnlockPill = false
+                            showControls = true
+                            scheduleHideControls()
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.Black.copy(alpha = 0.78f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, VideoIndigo.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 28.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LockOpen,
+                                contentDescription = "Unlock Screen",
+                                tint = VideoIndigo,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Unlock",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
 

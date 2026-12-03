@@ -104,6 +104,7 @@ fun SettingsScreen(
     )
 
     var showPlayPartyHelpDialog by remember { mutableStateOf(false) }
+    val mainSettingsScrollState = rememberScrollState()
 
     Box(modifier = modifier.fillMaxSize()) {
         BackHandler(enabled = activeBlacklistSubScreen == null) {
@@ -205,7 +206,7 @@ fun SettingsScreen(
                     initialTab = aboutTab
                 )
             } else {
-                val pageScrollState = rememberScrollState()
+                val pageScrollState = if (activeCategory == null) mainSettingsScrollState else rememberScrollState()
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -497,99 +498,142 @@ fun SettingsScreen(
         }
             }
             if (showPlayPartyHelpDialog) {
-                AlertDialog(
+                val maxModalHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.78f).dp
+                androidx.compose.ui.window.Dialog(
                     onDismissRequest = { showPlayPartyHelpDialog = false },
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("How to Use Play Party", fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MusicRed.copy(alpha = 0.16f)
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (isDark) Color(0xFF1A1B22) else Color.White,
+                        border = BorderStroke(1.dp, cardBorder),
+                        tonalElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .widthIn(max = 520.dp)
+                            .padding(vertical = 28.dp)
+                            .heightIn(max = maxModalHeight)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 22.dp, vertical = 20.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "BETA",
-                                    fontSize = 10.sp,
+                                    text = "How to Use Play Party",
+                                    fontSize = 19.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MusicRed,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    color = textPrimary,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MusicRed.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.40f))
+                                ) {
+                                    Text(
+                                        text = "BETA",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MusicRed,
+                                        letterSpacing = 0.6.sp,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(thickness = 0.5.dp, color = cardBorder)
+                            Spacer(Modifier.height(12.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Listen to music together across multiple Android phones over local Wi-Fi or Mobile Hotspot.",
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
+                                )
+                                Text(
+                                    text = "1. Same Network",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "Connect all phones to the same Wi-Fi router, or turn on Mobile Hotspot on one phone and connect the others to it.",
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
+                                )
+                                Text(
+                                    text = "2. Host a Party",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "Tap 'Host a Play Party' to generate a 4-digit pairing code. Start playing any local or online song. Hosting auto-ends after 60 seconds if nobody joins.",
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
+                                )
+                                Text(
+                                    text = "3. Join from Guest Phones",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "Open Settings -> Play Party on guest phones. Tap the discovered room (or tap the Refresh icon / Manual Connect) and enter the host's 4-digit code.",
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
+                                )
+                                Text(
+                                    text = "4. Sync & Controls",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "The Host controls play, pause, seek, queue, and optional Volume Sync (off by default). Guest playback controls stay locked while connected; tapping another song lets you disconnect.",
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
+                                )
+                                Text(
+                                    text = "5. Online Songs & Extensions",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "Local songs stream automatically from Host to Guests with zero internet. For online tracks, install the JKM Extension on guest phones too (Host gets a warning if a guest doesn't have it).",
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
                                 )
                             }
-                        }
-                    },
-                    text = {
-                        Column(
-                            modifier = Modifier.verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Listen to music together across multiple Android phones over local Wi-Fi or Mobile Hotspot.",
-                                fontSize = 13.sp,
-                                color = textSecondary
-                            )
-                            Text(
-                                text = "1. Same Network",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "Connect all phones to the same Wi-Fi router, or turn on Mobile Hotspot on one phone and connect the others to it.",
-                                fontSize = 13.sp,
-                                color = textSecondary
-                            )
-                            Text(
-                                text = "2. Host a Party",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "Tap 'Host a Play Party' to generate a 4-digit pairing code. Start playing any local or online song. Hosting auto-ends after 60 seconds if nobody joins.",
-                                fontSize = 13.sp,
-                                color = textSecondary
-                            )
-                            Text(
-                                text = "3. Join from Guest Phones",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "Open Settings -> Play Party on guest phones. Tap the discovered room (or tap the Refresh icon / Manual Connect) and enter the host's 4-digit code.",
-                                fontSize = 13.sp,
-                                color = textSecondary
-                            )
-                            Text(
-                                text = "4. Sync & Controls",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "The Host controls play, pause, seek, queue, and optional Volume Sync (off by default). Guest playback controls stay locked while connected; tapping another song lets you disconnect.",
-                                fontSize = 13.sp,
-                                color = textSecondary
-                            )
-                            Text(
-                                text = "5. Online Songs & Extensions",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "Local songs stream automatically from Host to Guests with zero internet. For online tracks, install the JKM Extension on guest phones too (Host gets a warning if a guest doesn't have it).",
-                                fontSize = 13.sp,
-                                color = textSecondary
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showPlayPartyHelpDialog = false }) {
-                            Text("Got it", color = MusicRed, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { showPlayPartyHelpDialog = false }) {
+                                    Text("Got it", color = MusicRed, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                }
+                            }
                         }
                     }
-                )
+                }
             }
             if (showClearCacheConfirm) {
                 AlertDialog(
@@ -737,6 +781,7 @@ private fun MusicExtensionsPageContent(
             return@LaunchedEffect
         }
         isCheckingUpdates = true
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         val found = mutableMapOf<String, com.jk.mediaplayer.extensions.MusicExtensionManager.ExtensionUpdateInfo>()
         for (ext in extensions) {
             val info = com.jk.mediaplayer.extensions.MusicExtensionManager.checkForExtensionUpdate(context, ext)
@@ -744,9 +789,21 @@ private fun MusicExtensionsPageContent(
                 found[ext.packageName] = info
             }
         }
+        val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+        val minDisplayMs = if (checkNonce > 0) 2_000L else 700L
+        if (elapsed < minDisplayMs) {
+            kotlinx.coroutines.delay(minDisplayMs - elapsed)
+        }
         updateMap = found
         hasCheckedUpdates = true
         isCheckingUpdates = false
+        if (checkNonce > 0) {
+            if (found.isEmpty()) {
+                AppToast.show("All extensions are up to date")
+            } else {
+                AppToast.show("${found.size} extension update(s) available")
+            }
+        }
     }
 
     Column(

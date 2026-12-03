@@ -247,6 +247,9 @@ fun MusicScreen(
 
     // Persistent scroll states to preserve exact user scroll position across back navigation
     val homeListState = rememberLazyListState()
+    var homeRecentAlbumsPage by rememberSaveable { mutableIntStateOf(0) }
+    var homeTopAlbumsPage by rememberSaveable { mutableIntStateOf(0) }
+    var homeQuickPicksPage by rememberSaveable { mutableIntStateOf(0) }
     val songsListState = rememberLazyListState()
     val albumsGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val artistsGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
@@ -987,6 +990,12 @@ fun MusicScreen(
                                     currentTrack = currentTrack,
                                     isPlaying = isPlaying,
                                     listState = homeListState,
+                                    initialRecentAlbumsPage = homeRecentAlbumsPage,
+                                    onRecentAlbumsPageChanged = { homeRecentAlbumsPage = it },
+                                    initialTopAlbumsPage = homeTopAlbumsPage,
+                                    onTopAlbumsPageChanged = { homeTopAlbumsPage = it },
+                                    initialQuickPicksPage = homeQuickPicksPage,
+                                    onQuickPicksPageChanged = { homeQuickPicksPage = it },
                                     onTrackClick = smartTrackClick,
                                     onPlayNext = onPlayNext,
                                     onAddToQueue = onAddToQueue,
@@ -1317,6 +1326,12 @@ fun HomeSectionView(
     currentTrack: AudioItem?,
     isPlaying: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
+    initialRecentAlbumsPage: Int = 0,
+    onRecentAlbumsPageChanged: (Int) -> Unit = {},
+    initialTopAlbumsPage: Int = 0,
+    onTopAlbumsPageChanged: (Int) -> Unit = {},
+    initialQuickPicksPage: Int = 0,
+    onQuickPicksPageChanged: (Int) -> Unit = {},
     onTrackClick: (List<AudioItem>, Int, String?) -> Unit,
     onPlayNext: (AudioItem) -> Unit = {},
     onAddToQueue: (AudioItem) -> Unit = {},
@@ -1362,9 +1377,21 @@ fun HomeSectionView(
     val quickPickTracks = shelves.quickPickTracks
 
     val recentlyAddedAlbumsChunks = remember(recentlyAddedAlbums) { recentlyAddedAlbums.chunked(4) }
-    val recentlyAddedAlbumsPagerState = rememberPagerState(pageCount = { recentlyAddedAlbumsChunks.size })
+    val recentlyAddedAlbumsPagerState = rememberPagerState(
+        initialPage = initialRecentAlbumsPage.coerceIn(0, (recentlyAddedAlbumsChunks.size - 1).coerceAtLeast(0)),
+        pageCount = { recentlyAddedAlbumsChunks.size }
+    )
+    LaunchedEffect(recentlyAddedAlbumsPagerState.currentPage) {
+        onRecentAlbumsPageChanged(recentlyAddedAlbumsPagerState.currentPage)
+    }
     val topAlbumsChunks = remember(topAlbums) { topAlbums.chunked(4) }
-    val topAlbumsPagerState = rememberPagerState(pageCount = { topAlbumsChunks.size })
+    val topAlbumsPagerState = rememberPagerState(
+        initialPage = initialTopAlbumsPage.coerceIn(0, (topAlbumsChunks.size - 1).coerceAtLeast(0)),
+        pageCount = { topAlbumsChunks.size }
+    )
+    LaunchedEffect(topAlbumsPagerState.currentPage) {
+        onTopAlbumsPageChanged(topAlbumsPagerState.currentPage)
+    }
 
     // Personalized Online Mix from enabled music extensions, blended dynamically into Quick Picks.
     val prefsManager = remember { PreferencesManager(context) }
@@ -1462,7 +1489,13 @@ fun HomeSectionView(
     }
 
     val quickPickChunks = remember(unifiedQuickPickTracks) { unifiedQuickPickTracks.chunked(4) }
-    val quickPickPagerState = rememberPagerState(pageCount = { quickPickChunks.size })
+    val quickPickPagerState = rememberPagerState(
+        initialPage = initialQuickPicksPage.coerceIn(0, (quickPickChunks.size - 1).coerceAtLeast(0)),
+        pageCount = { quickPickChunks.size }
+    )
+    LaunchedEffect(quickPickPagerState.currentPage) {
+        onQuickPicksPageChanged(quickPickPagerState.currentPage)
+    }
 
     // Pre-warm the first 2 pages of Online Mix covers into Coil RAM cache for instant horizontal swipes.
     val prewarmLoader = context.imageLoader
