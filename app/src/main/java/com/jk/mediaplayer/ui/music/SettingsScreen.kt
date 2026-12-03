@@ -103,6 +103,8 @@ fun SettingsScreen(
         label = "alpha"
     )
 
+    var showPlayPartyHelpDialog by remember { mutableStateOf(false) }
+
     Box(modifier = modifier.fillMaxSize()) {
         BackHandler(enabled = activeBlacklistSubScreen == null) {
             if (settingsCategory != null) settingsCategory = null else onBack()
@@ -136,18 +138,46 @@ fun SettingsScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.width(4.dp))
-                            Column {
-                                Text(
-                                    text = settingsCategory ?: "Settings",
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textPrimary
-                                )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = settingsCategory ?: "Settings",
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
+                                    )
+                                    if (settingsCategory == "PLAY PARTY") {
+                                        Spacer(Modifier.width(8.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MusicRed.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.45f))
+                                        ) {
+                                            Text(
+                                                text = "BETA",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MusicRed,
+                                                letterSpacing = 0.6.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = if (settingsCategory == null) "Organized music settings" else "Back to settings",
                                     fontSize = 13.sp,
                                     color = textSecondary
                                 )
+                            }
+                            if (settingsCategory == "PLAY PARTY") {
+                                IconButton(onClick = { showPlayPartyHelpDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                        contentDescription = "How to use Play Party",
+                                        tint = textPrimary
+                                    )
+                                }
                             }
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = cardBorder)
@@ -275,7 +305,26 @@ fun SettingsScreen(
                         ) {
                             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+                                        if (key == "PLAY PARTY") {
+                                            Spacer(Modifier.width(8.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MusicRed.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.45f))
+                                            ) {
+                                                Text(
+                                                    text = "BETA",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MusicRed,
+                                                    letterSpacing = 0.6.sp,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(subtitle, fontSize = 13.sp, color = textSecondary)
                                 }
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = textSecondary)
@@ -446,6 +495,101 @@ fun SettingsScreen(
                 Spacer(Modifier.height(24.dp))
             }
         }
+            }
+            if (showPlayPartyHelpDialog) {
+                AlertDialog(
+                    onDismissRequest = { showPlayPartyHelpDialog = false },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("How to Use Play Party", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MusicRed.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "BETA",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MusicRed,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Listen to music together across multiple Android phones over local Wi-Fi or Mobile Hotspot.",
+                                fontSize = 13.sp,
+                                color = textSecondary
+                            )
+                            Text(
+                                text = "1. Same Network",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "Connect all phones to the same Wi-Fi router, or turn on Mobile Hotspot on one phone and connect the others to it.",
+                                fontSize = 13.sp,
+                                color = textSecondary
+                            )
+                            Text(
+                                text = "2. Host a Party",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "Tap 'Host a Play Party' to generate a 4-digit pairing code. Start playing any local or online song. Hosting auto-ends after 60 seconds if nobody joins.",
+                                fontSize = 13.sp,
+                                color = textSecondary
+                            )
+                            Text(
+                                text = "3. Join from Guest Phones",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "Open Settings -> Play Party on guest phones. Tap the discovered room (or tap the Refresh icon / Manual Connect) and enter the host's 4-digit code.",
+                                fontSize = 13.sp,
+                                color = textSecondary
+                            )
+                            Text(
+                                text = "4. Sync & Controls",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "The Host controls play, pause, seek, queue, and optional Volume Sync (off by default). Guest playback controls stay locked while connected; tapping another song lets you disconnect.",
+                                fontSize = 13.sp,
+                                color = textSecondary
+                            )
+                            Text(
+                                text = "5. Online Songs & Extensions",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "Local songs stream automatically from Host to Guests with zero internet. For online tracks, install the JKM Extension on guest phones too (Host gets a warning if a guest doesn't have it).",
+                                fontSize = 13.sp,
+                                color = textSecondary
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showPlayPartyHelpDialog = false }) {
+                            Text("Got it", color = MusicRed, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                )
             }
             if (showClearCacheConfirm) {
                 AlertDialog(

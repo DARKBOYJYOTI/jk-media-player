@@ -321,6 +321,32 @@ private fun AboutPageContent(
             textSecondary = textSecondary
         )
 
+        Spacer(Modifier.height(10.dp))
+
+        FeatureHighlightCard(
+            icon = Icons.Default.Groups,
+            iconTint = accentColor,
+            title = "Play Party (Beta)",
+            description = "Synchronized multi-phone listening over local Wi-Fi or Mobile Hotspot with 4-digit pairing codes, local track caching, read-only guest mode, and optional Host volume sync.",
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        FeatureHighlightCard(
+            icon = Icons.Default.Extension,
+            iconTint = Color(0xFF7C4DFF),
+            title = "Optional Online Music Extensions",
+            description = "Install companion extensions like JKM Extension (github.com/DARKBOYJYOTI/jkm-extension) to unlock online search, streaming, Up Next radio, and personalized Quick Picks while keeping the core player lightweight.",
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary
+        )
+
         Spacer(Modifier.height(18.dp))
 
         // Open Source & Licensing
@@ -690,6 +716,34 @@ private fun HelpPageContent(
             accentColor = Color(0xFFFF5270)
         )
 
+        Spacer(Modifier.height(10.dp))
+
+        GestureHelpCard(
+            title = "Play Party (Beta)",
+            subtitle = "Connect phones to the same Wi-Fi or Mobile Hotspot, then open Settings -> Play Party. Host taps 'Host a Play Party' and shares the 4-digit code; Guests tap the room (or Refresh / Manual Connect) and enter the code. Host controls playback and optional Volume Sync.",
+            icon = Icons.Default.Groups,
+            badge = "BETA",
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary,
+            accentColor = accentColor
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        GestureHelpCard(
+            title = "Online Music & Extensions",
+            subtitle = "Install the optional JKM Extension APK from github.com/DARKBOYJYOTI/jkm-extension/releases. Open Settings -> Extensions to enable/disable it or check for updates. Online songs appear automatically in Search and Home Quick Picks whenever you are online.",
+            icon = Icons.Default.Extension,
+            badge = "Extension",
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary,
+            accentColor = Color(0xFF7C4DFF)
+        )
+
         Spacer(Modifier.height(18.dp))
 
         // Section: FAQ
@@ -700,6 +754,30 @@ private fun HelpPageContent(
             color = textPrimary,
             modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
         )
+
+        FaqAccordionCard(
+            question = "How do I use Play Party (Beta) with friends?",
+            answer = "Connect all phones to the same Wi-Fi network or one phone's Mobile Hotspot. On the Host phone, go to Settings -> Play Party -> Host a Play Party to get a 4-digit code. On Guest phones, open Settings -> Play Party, tap the room (or tap Refresh / Manual Connect), and enter the 4-digit code. Local songs play offline with zero internet; for online songs, install JKM Extension on guest phones too.",
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary,
+            accentColor = accentColor
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        FaqAccordionCard(
+            question = "How do I stream online music or update JKM Extension?",
+            answer = "Download and install the signed JKM Extension APK from github.com/DARKBOYJYOTI/jkm-extension/releases. Once installed, open Settings -> Extensions to toggle it on/off or tap Check for Updates. Online tracks show a globe badge in Quick Picks and Search, and automatically hide when you go offline.",
+            cardBg = cardBg,
+            cardBorder = cardBorder,
+            textPrimary = textPrimary,
+            textSecondary = textSecondary,
+            accentColor = accentColor
+        )
+
+        Spacer(Modifier.height(10.dp))
 
         FaqAccordionCard(
             question = "Why are my newly downloaded songs or videos not showing?",

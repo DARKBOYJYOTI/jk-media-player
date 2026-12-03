@@ -51,6 +51,13 @@ Both launchers share the same underlying audio service, playback queue, and loca
 * **Bit-Perfect Playback**: Direct native Android `AudioTrack` output stream with zero software DSP distortion.
 * **Up Next Queue**: Reorder, remove, or jump to tracks on the fly with drag handles.
 * **Built-in Ringtone Maker**: Fast audio trimmer with milliseconds precision that outputs clean `.mp3` files directly to your system ringtone library.
+* **Play Party (Beta)**: Listen together across multiple Android phones over local Wi-Fi or Mobile Hotspot with 4-digit room pairing, local audio caching, read-only guest lock, and optional Host volume sync.
+
+### 🧩 Extensions (Optional Online Music)
+JK Media Player stays 100% offline-first out of the box. If you also want online music search, streaming, Up Next radio, and personalized online Quick Picks, install the official companion extension:
+* **JKM Extension Repository**: [DARKBOYJYOTI/jkm-extension](https://github.com/DARKBOYJYOTI/jkm-extension)
+* **Download Latest Signed APK**: [JKM Extension Releases](https://github.com/DARKBOYJYOTI/jkm-extension/releases/latest)
+* After installing the extension APK, open **JK Music → Settings → Extensions** to enable/disable it or check for updates directly inside the app.
 
 ### 🎬 Video Experience
 * **Universal Codec Decoding**: Powered by LibVLC 3.7.8 for smooth playback of MKV, MP4, AVI, FLV, WMV, MOV, TS, WebM, and more.
