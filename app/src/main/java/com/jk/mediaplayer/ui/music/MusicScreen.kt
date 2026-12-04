@@ -1468,6 +1468,90 @@ fun HomeSectionView(
         }
     }
 
+    var moodChips by remember(hasEnabledExtensions) {
+        mutableStateOf(
+            if (hasEnabledExtensions) com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedMoodChips(context)
+            else emptyList()
+        )
+    }
+    var selectedMoodChip by remember(hasEnabledExtensions) {
+        mutableStateOf<com.jk.mediaplayer.extensions.MusicExtensionManager.MoodChip?>(null)
+    }
+    var moodTracksByParams by remember(hasEnabledExtensions) {
+        mutableStateOf<Map<String, List<AudioItem>>>(emptyMap())
+    }
+    var isLoadingMoodTracks by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hasEnabledExtensions, isOnline, refreshSeed) {
+        if (!hasEnabledExtensions) {
+            moodChips = emptyList()
+            selectedMoodChip = null
+            return@LaunchedEffect
+        }
+        if (moodChips.isEmpty()) {
+            val cached = com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedMoodChips(context)
+            if (cached.isNotEmpty()) moodChips = cached
+        }
+        if (!isOnline) return@LaunchedEffect
+        val fresh = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchMoodChips(context)
+        if (fresh.isNotEmpty()) {
+            moodChips = fresh
+        }
+    }
+
+    LaunchedEffect(selectedMoodChip, isOnline) {
+        val chip = selectedMoodChip ?: run {
+            isLoadingMoodTracks = false
+            return@LaunchedEffect
+        }
+        if (moodTracksByParams[chip.params]?.isNotEmpty() == true) {
+            isLoadingMoodTracks = false
+            return@LaunchedEffect
+        }
+        if (!isOnline) {
+            isLoadingMoodTracks = false
+            return@LaunchedEffect
+        }
+        isLoadingMoodTracks = true
+        try {
+            val fetched = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchMoodTracks(
+                context = context,
+                authority = chip.authority,
+                params = chip.params,
+                limit = 24
+            )
+            if (fetched.isNotEmpty()) {
+                moodTracksByParams = moodTracksByParams + (chip.params to fetched)
+            }
+        } finally {
+            isLoadingMoodTracks = false
+        }
+    }
+
+    var trendingTracks by remember(hasEnabledExtensions) {
+        mutableStateOf(
+            if (hasEnabledExtensions) com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedTrendingTracks(context)
+            else emptyList()
+        )
+    }
+    LaunchedEffect(hasEnabledExtensions, isOnline, refreshSeed) {
+        if (!hasEnabledExtensions) {
+            trendingTracks = emptyList()
+            return@LaunchedEffect
+        }
+        if (trendingTracks.isEmpty()) {
+            val cached = com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedTrendingTracks(context)
+            if (cached.isNotEmpty()) trendingTracks = cached
+        }
+        if (!isOnline) return@LaunchedEffect
+        val fresh = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchTrendingTracks(context, limit = 20)
+        if (fresh.isNotEmpty()) {
+            trendingTracks = fresh
+        }
+    }
+    val trendingChunks = remember(trendingTracks) { trendingTracks.chunked(4) }
+    val trendingPagerState = rememberPagerState(pageCount = { trendingChunks.size })
+
     LaunchedEffect(hasEnabledExtensions, isOnline, refreshSeed) {
         if (!hasEnabledExtensions) {
             onlineMixTracks = emptyList()
@@ -1690,6 +1774,153 @@ fun HomeSectionView(
                     )
                 }
             } else {
+                // 0. YouTube Music-style Mood Chips at the very top of Home (only when extension enabled & online)
+                if (hasEnabledExtensions && moodChips.isNotEmpty()) {
+                    item(key = "home_mood_chips", contentType = "home_mood_chips_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 4.dp)
+                        ) {
+                            items(moodChips, key = { "mood_chip_${it.title}" }) { chip ->
+                                val isSelected = selectedMoodChip?.params == chip.params
+                                val chipBg = when {
+                                    isSelected && isDark -> Color.White
+                                    isSelected -> Color(0xFF1A1C1E)
+                                    isDark -> Color.White.copy(alpha = 0.11f)
+                                    else -> Color(0xFF1A1C1E).copy(alpha = 0.08f)
+                                }
+                                val chipText = when {
+                                    isSelected && isDark -> Color(0xFF111216)
+                                    isSelected -> Color.White
+                                    else -> textColorPrimary
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = chipBg,
+                                    border = if (isSelected) null else BorderStroke(
+                                        1.dp,
+                                        if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            selectedMoodChip = if (isSelected) null else chip
+                                        }
+                                ) {
+                                    Text(
+                                        text = chip.title,
+                                        color = chipText,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Selected Mood Feed (shown cleanly right below the chips when a mood is active)
+                val activeMood = selectedMoodChip
+                if (activeMood != null) {
+                    val moodTracks = moodTracksByParams[activeMood.params].orEmpty()
+                    item(key = "home_mood_header_${activeMood.title}", contentType = "home_section_header") {
+                        HomeSectionHeader(
+                            title = activeMood.title,
+                            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                            action = if (moodTracks.isNotEmpty()) {
+                                {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MusicRed.copy(alpha = if (isDark) 0.2f else 0.12f),
+                                        border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                onPlayAllOrShuffle(moodTracks, activeMood.title, false)
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Play all ${activeMood.title}",
+                                                tint = MusicRed,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Play all",
+                                                color = MusicRed,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            } else null
+                        )
+                    }
+                    if (isLoadingMoodTracks && moodTracks.isEmpty()) {
+                        item(key = "home_mood_loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = MusicRed, modifier = Modifier.size(32.dp))
+                            }
+                        }
+                    } else if (moodTracks.isEmpty()) {
+                        item(key = "home_mood_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (!isOnline) "Connect to the internet to browse ${activeMood.title} tracks."
+                                    else "No tracks found for ${activeMood.title} right now.",
+                                    color = textColorSecondary,
+                                    fontSize = 14.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            moodTracks,
+                            key = { _, t -> "mood_track_${activeMood.title}_${t.id}" },
+                            contentType = { _, _ -> "track" }
+                        ) { idx, track ->
+                            Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                QuickPickTrackRow(
+                                    track = track,
+                                    isPlayingThis = track.id == currentTrack?.id,
+                                    isPlaying = isPlaying,
+                                    onClick = { onTrackClick(moodTracks, idx, activeMood.title) },
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onGoToAlbum = {},
+                                    onGoToArtist = {},
+                                    onShowDetails = onShowDetails,
+                                    onOpenTagEditor = onOpenTagEditor,
+                                    onOpenRingtoneCutter = onOpenRingtoneCutter,
+                                    onDeleteTrack = onDeleteTrack,
+                                    onBlacklistTrack = onBlacklistTrack
+                                )
+                            }
+                        }
+                    }
+                } else {
                 // 1. Unified "Quick Picks" (dynamically blends local + online tracks when extension enabled)
                 if (unifiedQuickPickTracks.isNotEmpty()) {
                 item(key = "home_quick_picks_header", contentType = "home_section_header") {
@@ -1891,6 +2122,102 @@ fun HomeSectionView(
                 }
             }
 
+            // 4c. "Trending Now" Section (Regional Charts / Trending online tracks via enabled extensions)
+            if (hasEnabledExtensions && trendingTracks.isNotEmpty()) {
+                item(key = "home_trending_now", contentType = "home_trending_pager") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 24.dp)
+                    ) {
+                        HomeSectionHeader(
+                            title = "Trending Now",
+                            action = {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MusicRed.copy(alpha = if (isDark) 0.2f else 0.12f),
+                                    border = BorderStroke(1.dp, MusicRed.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            onPlayAllOrShuffle(trendingTracks, "Trending Now", false)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Play all Trending",
+                                            tint = MusicRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Play all",
+                                            color = MusicRed,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        val trendingRowCount = trendingChunks.firstOrNull()?.size ?: 1
+                        val trendingPagerHeight = (trendingRowCount * 68).dp
+                        val trendingFling = PagerDefaults.flingBehavior(
+                            state = trendingPagerState,
+                            pagerSnapDistance = PagerSnapDistance.atMost(1)
+                        )
+                        HorizontalPager(
+                            state = trendingPagerState,
+                            beyondViewportPageCount = 1,
+                            flingBehavior = trendingFling,
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(trendingPagerHeight),
+                            key = { "trending_page_$it" }
+                        ) { pageIndex ->
+                            val chunk = trendingChunks.getOrNull(pageIndex).orEmpty()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp)
+                            ) {
+                                chunk.forEach { track ->
+                                    val fullIndex = trendingTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                    QuickPickTrackRow(
+                                        track = track,
+                                        isPlayingThis = track.id == currentTrack?.id,
+                                        isPlaying = isPlaying,
+                                        onClick = { onTrackClick(trendingTracks, fullIndex, "Trending Now") },
+                                        onPlayNext = onPlayNext,
+                                        onAddToQueue = onAddToQueue,
+                                        onGoToAlbum = {},
+                                        onGoToArtist = {},
+                                        onShowDetails = onShowDetails,
+                                        onOpenTagEditor = onOpenTagEditor,
+                                        onOpenRingtoneCutter = onOpenRingtoneCutter,
+                                        onDeleteTrack = onDeleteTrack,
+                                        onBlacklistTrack = onBlacklistTrack
+                                    )
+                                }
+                            }
+                        }
+
+                        PageIndicatorDots(
+                            pageCount = trendingChunks.size,
+                            currentPage = trendingPagerState.currentPage
+                        )
+                    }
+                }
+            }
+
             // 5. "Recently Added Albums" Section (2x2 Grid per page with swipe dots)
             if (recentlyAddedAlbums.isNotEmpty()) {
                 item(key = "home_recently_added_albums", contentType = "home_albums_grid_pager") {
@@ -2067,6 +2394,7 @@ fun HomeSectionView(
                     }
                 }
             }
+                }
         }
     }
 }

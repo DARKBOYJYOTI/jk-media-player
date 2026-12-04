@@ -46,6 +46,15 @@ object MusicExtensionManager {
     private const val METHOD_HOME_MIX = "home_mix"
     private const val METHOD_HOME_ALBUMS = "home_albums"
     private const val METHOD_ALBUM_TRACKS = "album_tracks"
+    private const val METHOD_HOME_MOOD_CHIPS = "home_mood_chips"
+    private const val METHOD_MOOD_TRACKS = "mood_tracks"
+    private const val METHOD_TRENDING_TRACKS = "trending_tracks"
+
+    data class MoodChip(
+        val title: String,
+        val params: String,
+        val authority: String
+    )
 
     data class InstalledExtension(
         val packageName: String,
@@ -760,5 +769,159 @@ object MusicExtensionManager {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun moodChipsCacheFile(context: Context): java.io.File {
+        return java.io.File(context.cacheDir, "online_mood_chips_cache.json")
+    }
+
+    private fun trendingCacheFile(context: Context): java.io.File {
+        return java.io.File(context.cacheDir, "online_trending_cache.json")
+    }
+
+    /** Returns cached Home Mood chips from cacheDir (0 bytes in User Data). */
+    fun getCachedMoodChips(context: Context): List<MoodChip> {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return emptyList()
+        val validAuthorities = enabled.mapTo(HashSet()) { it.authority }
+        return try {
+            val file = moodChipsCacheFile(context)
+            if (!file.exists()) return emptyList()
+            val arr = JSONArray(file.readText())
+            val out = ArrayList<MoodChip>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val title = obj.optString("title").trim()
+                val params = obj.optString("params").trim()
+                val authority = obj.optString("authority").trim()
+                if (title.isBlank() || params.isBlank() || authority !in validAuthorities) continue
+                out.add(MoodChip(title = title, params = params, authority = authority))
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Fetches dynamic YouTube Music Mood chips from enabled extensions and caches them in cacheDir. */
+    suspend fun fetchMoodChips(context: Context): List<MoodChip> = withContext(Dispatchers.IO) {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return@withContext emptyList()
+        val combined = ArrayList<MoodChip>()
+        val seen = HashSet<String>()
+        for (ext in enabled) {
+            val chips = withTimeoutOrNull(12_000L) {
+                try {
+                    val uri = Uri.parse("content://${ext.authority}")
+                    val res = context.contentResolver.call(uri, METHOD_HOME_MOOD_CHIPS, null, null)
+                    val json = res?.getString("chips_json").orEmpty()
+                    if (json.isBlank()) return@withTimeoutOrNull emptyList()
+                    val arr = JSONArray(json)
+                    val list = ArrayList<MoodChip>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val title = obj.optString("title").trim()
+                        val params = obj.optString("params").trim()
+                        if (title.isBlank() || params.isBlank()) continue
+                        list.add(MoodChip(title = title, params = params, authority = ext.authority))
+                    }
+                    list
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }.orEmpty()
+            for (c in chips) {
+                if (seen.add(c.title.lowercase())) combined.add(c)
+            }
+            if (combined.isNotEmpty()) break
+        }
+        if (combined.isNotEmpty()) {
+            try {
+                val arr = JSONArray()
+                combined.forEach { c ->
+                    arr.put(
+                        JSONObject()
+                            .put("title", c.title)
+                            .put("params", c.params)
+                            .put("authority", c.authority)
+                    )
+                }
+                moodChipsCacheFile(context).writeText(arr.toString())
+            } catch (_: Exception) {}
+        }
+        combined
+    }
+
+    /** Fetches curated online tracks for a tapped Mood chip. */
+    suspend fun fetchMoodTracks(
+        context: Context,
+        authority: String,
+        params: String,
+        limit: Int = 24
+    ): List<AudioItem> = withContext(Dispatchers.IO) {
+        val ext = getEnabledExtensions(context).firstOrNull { it.authority == authority }
+            ?: return@withContext emptyList()
+        withTimeoutOrNull(14_000L) {
+            try {
+                val uri = Uri.parse("content://${ext.authority}")
+                val extras = Bundle().apply { putInt("limit", limit) }
+                val res = context.contentResolver.call(uri, METHOD_MOOD_TRACKS, params, extras)
+                val json = res?.getString("tracks_json").orEmpty()
+                if (json.isBlank()) emptyList() else parseTracksJson(json, ext)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }.orEmpty()
+    }
+
+    /** Returns cached Trending online tracks from cacheDir (0 bytes in User Data). */
+    fun getCachedTrendingTracks(context: Context): List<AudioItem> {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return emptyList()
+        val extByAuthority = enabled.associateBy { it.authority }
+        return try {
+            val file = trendingCacheFile(context)
+            if (!file.exists()) return emptyList()
+            val obj = JSONObject(file.readText())
+            val authority = obj.optString("authority").trim()
+            val tracksJson = obj.optString("tracks_json").orEmpty()
+            val ext = extByAuthority[authority] ?: return emptyList()
+            if (tracksJson.isBlank()) emptyList() else parseTracksJson(tracksJson, ext)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Fetches regional Trending online tracks from enabled extensions and caches them in cacheDir. */
+    suspend fun fetchTrendingTracks(context: Context, limit: Int = 20): List<AudioItem> = withContext(Dispatchers.IO) {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return@withContext emptyList()
+        for (ext in enabled) {
+            val rawJson = withTimeoutOrNull(14_000L) {
+                try {
+                    val uri = Uri.parse("content://${ext.authority}")
+                    val extras = Bundle().apply { putInt("limit", limit) }
+                    val res = context.contentResolver.call(uri, METHOD_TRENDING_TRACKS, null, extras)
+                    res?.getString("tracks_json").orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+            }.orEmpty()
+            if (rawJson.isNotBlank() && rawJson != "[]") {
+                val parsed = parseTracksJson(rawJson, ext)
+                if (parsed.isNotEmpty()) {
+                    try {
+                        trendingCacheFile(context).writeText(
+                            JSONObject()
+                                .put("authority", ext.authority)
+                                .put("tracks_json", rawJson)
+                                .toString()
+                        )
+                    } catch (_: Exception) {}
+                    return@withContext parsed
+                }
+            }
+        }
+        emptyList()
     }
 }
