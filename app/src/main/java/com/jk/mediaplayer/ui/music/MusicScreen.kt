@@ -210,6 +210,7 @@ fun MusicScreen(
     var selectedAlbum by remember { mutableStateOf<AlbumItem?>(null) }
     var isLoadingRemoteAlbum by remember { mutableStateOf(false) }
     var selectedPlaylist by remember { mutableStateOf<Pair<String, List<AudioItem>>?>(null) }
+    var selectedMoodChip by remember { mutableStateOf<com.jk.mediaplayer.extensions.MusicExtensionManager.MoodChip?>(null) }
     var detailsTrack by remember { mutableStateOf<AudioItem?>(null) }
     var tagEditorTrack by remember { mutableStateOf<AudioItem?>(null) }
     var ringtoneCutterTrack by remember { mutableStateOf<AudioItem?>(null) }
@@ -264,7 +265,11 @@ fun MusicScreen(
             isLoadingRemoteAlbum = false
         }
     }
-    BackHandler(enabled = !isPlayerSheetExpanded && !showSearchScreen && selectedFolder == null && selectedArtist == null && selectedAlbum == null && selectedPlaylist == null && currentNavTab == 0) {
+    // Intercept back button when a Home Mood chip is active to return to normal Home instead of exiting
+    BackHandler(enabled = !isPlayerSheetExpanded && !showSearchScreen && selectedFolder == null && selectedArtist == null && selectedAlbum == null && selectedPlaylist == null && currentNavTab == 0 && selectedMoodChip != null) {
+        selectedMoodChip = null
+    }
+    BackHandler(enabled = !isPlayerSheetExpanded && !showSearchScreen && selectedFolder == null && selectedArtist == null && selectedAlbum == null && selectedPlaylist == null && currentNavTab == 0 && selectedMoodChip == null) {
         (context as? android.app.Activity)?.moveTaskToBack(true)
     }
 
@@ -622,6 +627,7 @@ fun MusicScreen(
                                     selectedArtist = null
                                     selectedAlbum = null
                                     selectedPlaylist = null
+                                    selectedMoodChip = null
                                     // The nav bar stays visible under the search screen, so a tab
                                     // tap must also leave the search view.
                                     showSearchScreen = false
@@ -1027,6 +1033,8 @@ fun MusicScreen(
                                     artists = artists,
                                     folders = folders,
                                     shelves = homeShelves,
+                                    selectedMoodChip = selectedMoodChip,
+                                    onSelectMoodChip = { selectedMoodChip = it },
                                     currentTrack = currentTrack,
                                     isPlaying = isPlaying,
                                     listState = homeListState,
@@ -1363,6 +1371,8 @@ fun HomeSectionView(
     artists: List<ArtistItem>,
     folders: List<AudioFolder>,
     shelves: HomeShelvesState = HomeShelvesState(),
+    selectedMoodChip: com.jk.mediaplayer.extensions.MusicExtensionManager.MoodChip? = null,
+    onSelectMoodChip: (com.jk.mediaplayer.extensions.MusicExtensionManager.MoodChip?) -> Unit = {},
     currentTrack: AudioItem?,
     isPlaying: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
@@ -1474,9 +1484,6 @@ fun HomeSectionView(
             else emptyList()
         )
     }
-    var selectedMoodChip by remember(hasEnabledExtensions) {
-        mutableStateOf<com.jk.mediaplayer.extensions.MusicExtensionManager.MoodChip?>(null)
-    }
     var moodTracksByParams by remember(hasEnabledExtensions) {
         mutableStateOf<Map<String, List<AudioItem>>>(emptyMap())
     }
@@ -1485,7 +1492,7 @@ fun HomeSectionView(
     LaunchedEffect(hasEnabledExtensions, isOnline, refreshSeed) {
         if (!hasEnabledExtensions) {
             moodChips = emptyList()
-            selectedMoodChip = null
+            onSelectMoodChip(null)
             return@LaunchedEffect
         }
         if (moodChips.isEmpty()) {
@@ -1807,7 +1814,7 @@ fun HomeSectionView(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
-                                            selectedMoodChip = if (isSelected) null else chip
+                                            onSelectMoodChip(if (isSelected) null else chip)
                                         }
                                 ) {
                                     Text(
