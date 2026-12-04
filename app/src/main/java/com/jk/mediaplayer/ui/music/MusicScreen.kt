@@ -209,28 +209,6 @@ fun MusicScreen(
     var selectedArtist by remember { mutableStateOf<ArtistItem?>(null) }
     var selectedAlbum by remember { mutableStateOf<AlbumItem?>(null) }
     var isLoadingRemoteAlbum by remember { mutableStateOf(false) }
-    LaunchedEffect(selectedAlbum?.remoteBrowseId, selectedAlbum?.remoteAuthority) {
-        val current = selectedAlbum
-        val browseId = current?.remoteBrowseId
-        val authority = current?.remoteAuthority
-        if (current != null && !browseId.isNullOrBlank() && !authority.isNullOrBlank() && current.tracks.isEmpty()) {
-            isLoadingRemoteAlbum = true
-            try {
-                val fetched = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchOnlineAlbumTracks(
-                    context = context,
-                    authority = authority,
-                    browseId = browseId
-                )
-                if (selectedAlbum?.remoteBrowseId == browseId && selectedAlbum?.remoteAuthority == authority) {
-                    selectedAlbum = current.copy(tracks = fetched)
-                }
-            } finally {
-                isLoadingRemoteAlbum = false
-            }
-        } else {
-            isLoadingRemoteAlbum = false
-        }
-    }
     var selectedPlaylist by remember { mutableStateOf<Pair<String, List<AudioItem>>?>(null) }
     var detailsTrack by remember { mutableStateOf<AudioItem?>(null) }
     var tagEditorTrack by remember { mutableStateOf<AudioItem?>(null) }
@@ -264,6 +242,28 @@ fun MusicScreen(
 
     // Single back on root Home minimizes the app to the background instead of finishing it
     val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(selectedAlbum?.remoteBrowseId, selectedAlbum?.remoteAuthority) {
+        val current = selectedAlbum
+        val browseId = current?.remoteBrowseId
+        val authority = current?.remoteAuthority
+        if (current != null && !browseId.isNullOrBlank() && !authority.isNullOrBlank() && current.tracks.isEmpty()) {
+            isLoadingRemoteAlbum = true
+            try {
+                val fetched = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchOnlineAlbumTracks(
+                    context = context,
+                    authority = authority,
+                    browseId = browseId
+                )
+                if (selectedAlbum?.remoteBrowseId == browseId && selectedAlbum?.remoteAuthority == authority) {
+                    selectedAlbum = current.copy(tracks = fetched)
+                }
+            } finally {
+                isLoadingRemoteAlbum = false
+            }
+        } else {
+            isLoadingRemoteAlbum = false
+        }
+    }
     BackHandler(enabled = !isPlayerSheetExpanded && !showSearchScreen && selectedFolder == null && selectedArtist == null && selectedAlbum == null && selectedPlaylist == null && currentNavTab == 0) {
         (context as? android.app.Activity)?.moveTaskToBack(true)
     }
