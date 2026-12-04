@@ -192,6 +192,39 @@ fun SearchScreen(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val voiceSearchLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                searchQuery = spoken
+                keyboardController?.hide()
+                focusManager.clearFocus(force = true)
+            }
+        }
+    }
+    val launchVoiceSearch: () -> Unit = {
+        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault())
+            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Speak song, artist, or album")
+        }
+        try {
+            voiceSearchLauncher.launch(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            com.jk.mediaplayer.ui.common.AppToast.show("Voice search is not available on this device")
+        } catch (_: Exception) {
+            com.jk.mediaplayer.ui.common.AppToast.show("Could not start voice search")
+        }
+    }
     val isOnline by com.jk.mediaplayer.util.rememberIsOnline()
     val searchPrefs = remember(context) { com.jk.mediaplayer.data.PreferencesManager(context) }
     val settingsVersion = com.jk.mediaplayer.data.PreferencesManager.settingsVersion
@@ -438,6 +471,18 @@ fun SearchScreen(
                                 contentDescription = "Clear",
                                 tint = textColorSecondary,
                                 modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = launchVoiceSearch,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Voice search",
+                                tint = textColorSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

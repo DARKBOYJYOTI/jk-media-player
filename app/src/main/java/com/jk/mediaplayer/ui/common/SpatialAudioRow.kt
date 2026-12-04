@@ -29,7 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,25 +43,6 @@ import androidx.compose.ui.unit.sp
  * the real state and send the user to the system sound settings instead of pretending a
  * switch works.
  */
-@Composable
-fun BluetoothNamePermissionEffect(request: Boolean, onResult: () -> Unit) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !request) return
-    val context = LocalContext.current
-    var asked by rememberSaveable { mutableStateOf(false) }
-    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { onResult() }
-
-    androidx.compose.runtime.LaunchedEffect(request, asked) {
-        val granted = context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!asked && !granted) {
-            asked = true
-            launcher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-        }
-    }
-}
-
 @Composable
 fun SystemSpatialAudioCard(
     accentColor: androidx.compose.ui.graphics.Color,
