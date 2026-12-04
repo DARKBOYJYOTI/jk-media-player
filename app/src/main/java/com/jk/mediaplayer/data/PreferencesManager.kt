@@ -340,7 +340,31 @@ class PreferencesManager(context: Context) {
     // Lyrics persistent cache (disk backed so SharedPreferences stays small)
     private fun lyricsFile(artist: String, title: String): java.io.File {
         val key = (artist.trim().lowercase() + "_" + title.trim().lowercase()).hashCode()
-        return java.io.File(java.io.File(appContext.filesDir, "lyrics"), "$key.lrc")
+        return java.io.File(java.io.File(appContext.cacheDir, "lyrics"), "$key.lrc")
+    }
+
+    /**
+     * Lyrics used to live in `filesDir` (User Data). They are re-fetchable, so they now live in
+     * `cacheDir`. Moves anything left in the old folder over once; safe to call repeatedly.
+     */
+    fun migrateLegacyLyricsToCache() {
+        try {
+            val legacyDir = java.io.File(appContext.filesDir, "lyrics")
+            if (!legacyDir.exists() || !legacyDir.isDirectory) return
+            val target = java.io.File(appContext.cacheDir, "lyrics")
+            if (!target.exists()) target.mkdirs()
+            legacyDir.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                val dest = java.io.File(target, file.name)
+                if (!dest.exists()) {
+                    if (!file.renameTo(dest)) {
+                        try { file.copyTo(dest, overwrite = false) } catch (_: Exception) {}
+                    }
+                }
+            }
+            legacyDir.deleteRecursively()
+        } catch (_: Exception) {
+        }
     }
 
     fun saveLyrics(artist: String, title: String, rawLyrics: String) {
@@ -362,6 +386,18 @@ class PreferencesManager(context: Context) {
             if (file.exists()) {
                 file.readText()
             } else {
+                // A lyric still sitting in the old User Data folder: use it and move it to cache.
+                val legacyFile = java.io.File(java.io.File(appContext.filesDir, "lyrics"), file.name)
+                if (legacyFile.exists()) {
+                    val text = legacyFile.readText()
+                    try {
+                        file.parentFile?.mkdirs()
+                        file.writeText(text)
+                        legacyFile.delete()
+                    } catch (_: Exception) {
+                    }
+                    return text
+                }
                 // Migrate a value written by an older build.
                 prefs.getString(key, null)?.also { legacy ->
                     try {

@@ -1888,8 +1888,10 @@ internal fun clearAppTemporaryStorage(
     val appCtx = context.applicationContext
     var freedBytes = 0L
     try {
-        freedBytes += directorySizeBytes(appCtx.cacheDir)
         appCtx.cacheDir.listFiles()?.forEach { child ->
+            // Lyrics live in cache now, but stay behind their own "include lyrics" choice.
+            if (child.name == "lyrics" && !includeLyrics) return@forEach
+            freedBytes += directorySizeBytes(child)
             try { child.deleteRecursively() } catch (_: Exception) {}
         }
     } catch (_: Exception) {}

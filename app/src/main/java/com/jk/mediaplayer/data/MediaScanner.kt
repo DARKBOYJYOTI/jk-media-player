@@ -24,10 +24,17 @@ object MediaScanner {
 
     /** Restores the last scanned library so the first frame shows content instead of a spinner. */
     fun loadPersistedMusic(context: Context): List<AudioItem>? {
-        val file = File(context.filesDir, MUSIC_CACHE_FILE)
-        if (!file.exists()) return null
+        val file = File(context.cacheDir, MUSIC_CACHE_FILE)
+        // Older builds kept this snapshot in filesDir (User Data); it is rebuildable, so it now
+        // lives in cacheDir. Read the old copy once, then move it.
+        val legacy = File(context.filesDir, MUSIC_CACHE_FILE)
+        val source = when {
+            file.exists() -> file
+            legacy.exists() -> legacy
+            else -> return null
+        }
         return try {
-            val array = org.json.JSONArray(file.readText())
+            val array = org.json.JSONArray(source.readText())
             val list = ArrayList<AudioItem>(array.length())
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
@@ -51,6 +58,13 @@ object MediaScanner {
                 )
             }
             cachedMusic = list
+            if (source === legacy) {
+                try {
+                    legacy.copyTo(file, overwrite = true)
+                    legacy.delete()
+                } catch (_: Exception) {
+                }
+            }
             list
         } catch (_: Exception) {
             null
@@ -80,7 +94,8 @@ object MediaScanner {
                     }
                 )
             }
-            File(context.filesDir, MUSIC_CACHE_FILE).writeText(array.toString())
+            File(context.cacheDir, MUSIC_CACHE_FILE).writeText(array.toString())
+            try { File(context.filesDir, MUSIC_CACHE_FILE).delete() } catch (_: Exception) {}
         } catch (_: Exception) {
         }
     }

@@ -209,6 +209,7 @@ class JKApplication : Application(), ImageLoaderFactory {
             // The old eager artist prefetch marked failed lookups as "checked, no image" for the
             // whole library. Clear those markers once so on-demand fetching can retry them.
             val prefs = com.jk.mediaplayer.data.PreferencesManager(this@JKApplication)
+            prefs.migrateLegacyLyricsToCache()
             if (prefs.getArtistCacheVersion() < 2) {
                 prefs.clearFailedArtistImages()
                 prefs.setArtistCacheVersion(2)
