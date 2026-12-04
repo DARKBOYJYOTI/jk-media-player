@@ -238,19 +238,24 @@ fun SettingsScreen(
                                     .size(60.dp)
                                     .clip(CircleShape)
                             )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "(v${com.jk.mediaplayer.BuildConfig.VERSION_NAME})",
-                                fontSize = 11.sp,
-                                color = textSecondary
-                            )
-                            Text(
-                                "JK Media Player",
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(
+                                    "JK Media Player",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    "(v${com.jk.mediaplayer.BuildConfig.VERSION_NAME})",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = textSecondary,
+                                    modifier = Modifier.offset(y = (-2).dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Made with", fontSize = 13.sp, color = textSecondary)
                                 Spacer(Modifier.width(5.dp))

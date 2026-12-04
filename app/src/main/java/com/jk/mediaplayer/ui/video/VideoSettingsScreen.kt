@@ -219,19 +219,24 @@ fun VideoSettingsScreen(
                                             .size(60.dp)
                                             .clip(CircleShape)
                                     )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        "(v${com.jk.mediaplayer.BuildConfig.VERSION_NAME})",
-                                        fontSize = 11.sp,
-                                        color = textSecondary
-                                    )
-                                    Text(
-                                        "JK Media Player",
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textPrimary
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Text(
+                                            "JK Media Player",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            "(v${com.jk.mediaplayer.BuildConfig.VERSION_NAME})",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = textSecondary,
+                                            modifier = Modifier.offset(y = (-2).dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text("Made with", fontSize = 13.sp, color = textSecondary)
                                         Spacer(modifier = Modifier.width(5.dp))
