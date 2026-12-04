@@ -2566,7 +2566,7 @@ fun GestureVideoPlayerScreen(
         if (showSeekOverlay) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = Color.Black.copy(alpha = 0.74f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp,
                 modifier = Modifier
@@ -2609,7 +2609,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF14151D).copy(alpha = 0.64f),
+                color = Color(0xFF14151D).copy(alpha = 0.76f),
                 border = BorderStroke(2.dp, VideoIndigo),
                 shadowElevation = 0.dp
             ) {
@@ -2644,7 +2644,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = Color.Black.copy(alpha = 0.74f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp
             ) {
@@ -2683,7 +2683,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = Color.Black.copy(alpha = 0.74f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp
             ) {
@@ -2728,7 +2728,7 @@ fun GestureVideoPlayerScreen(
             val pillColor = if (batteryWarningLevel <= 5) Color(0xFFFF2D55) else Color(0xFFFF9500)
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.64f),
+                color = Color.Black.copy(alpha = 0.76f),
                 border = BorderStroke(1.5.dp, pillColor),
                 shadowElevation = 0.dp
             ) {
@@ -2764,7 +2764,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = Color.Black.copy(alpha = 0.56f),
+                color = Color.Black.copy(alpha = 0.66f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
                 shadowElevation = 0.dp
             ) {
@@ -2800,7 +2800,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = Color.Black.copy(alpha = 0.56f),
+                color = Color.Black.copy(alpha = 0.66f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
                 shadowElevation = 0.dp
             ) {
@@ -2829,7 +2829,7 @@ fun GestureVideoPlayerScreen(
         if (topFontCacheVisible) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = Color.Black.copy(alpha = 0.74f),
                 border = BorderStroke(1.dp, VideoIndigo.copy(alpha = 0.75f)),
                 shadowElevation = 0.dp,
                 modifier = Modifier
@@ -2871,7 +2871,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color.Black.copy(alpha = 0.62f),
+                color = Color.Black.copy(alpha = 0.74f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp,
                 modifier = Modifier
@@ -3157,7 +3157,7 @@ fun GestureVideoPlayerScreen(
                             scheduleHideControls()
                         },
                         shape = RoundedCornerShape(24.dp),
-                        color = Color.Black.copy(alpha = 0.62f),
+                        color = Color.Black.copy(alpha = 0.74f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, VideoIndigo.copy(alpha = 0.65f)),
                         shadowElevation = 0.dp,
                         modifier = Modifier
@@ -4511,7 +4511,7 @@ private fun TopPillHUD(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.Black.copy(alpha = 0.62f),
+        color = Color.Black.copy(alpha = 0.74f),
         border = BorderStroke(1.5.dp, accentColor),
         shadowElevation = 0.dp,
         modifier = modifier
