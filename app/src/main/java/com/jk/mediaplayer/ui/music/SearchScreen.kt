@@ -247,15 +247,15 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(settledQuery, enabledExtensions, isOnline) {
-        val trimmed = settledQuery.trim()
+    LaunchedEffect(searchQuery, enabledExtensions, isOnline) {
+        val trimmed = searchQuery.trim()
         if (enabledExtensions.isEmpty() || trimmed.length < 3 || !isOnline) {
             isSearchingExtensions = false
             extensionSearchOutcomes = emptyList()
             return@LaunchedEffect
         }
-        // Wait 750 ms after typing pauses so rapid keystrokes don't pile up parallel online requests.
-        kotlinx.coroutines.delay(750)
+        // Short 350 ms pause after typing settles so search feels snappy without spamming requests.
+        kotlinx.coroutines.delay(350)
         isSearchingExtensions = true
         extensionSearchOutcomes = com.jk.mediaplayer.extensions.MusicExtensionManager.searchEnabledExtensions(
             context = context,

@@ -463,7 +463,8 @@ class MainActivity : ComponentActivity() {
                 duration = resolved.duration,
                 path = resolved.path,
                 uri = uri,
-                albumArtUri = resolved.albumArtUri
+                albumArtUri = resolved.albumArtUri,
+                isExternalPlayback = true
             )
 
             var playlist = listOf(currentItem)
@@ -483,7 +484,8 @@ class MainActivity : ComponentActivity() {
                             duration = 0L,
                             path = siblingPath,
                             uri = Uri.fromFile(java.io.File(siblingPath)),
-                            albumArtUri = null
+                            albumArtUri = null,
+                            isExternalPlayback = true
                         )
                     }
                 }

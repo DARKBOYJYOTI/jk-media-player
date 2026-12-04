@@ -654,7 +654,8 @@ class AudioPlayerService : Service() {
             duration = 0L,
             path = trimmedUrl,
             uri = streamUri,
-            folderName = "Network Streams"
+            folderName = "Network Streams",
+            isExternalPlayback = true
         )
         _playlist.value = listOf(streamItem)
         currentIndex = 0
@@ -1580,6 +1581,7 @@ class AudioPlayerService : Service() {
 
     fun toggleLike() {
         val track = _currentTrack.value ?: return
+        if (!track.canLike) return
         prefsManager.toggleFavoriteTrack(track)
         _favoriteTrackIds.value = prefsManager.getFavorites()
         updateTrackMetadataAndNotification(track, playerController?.isPlaying?.value == true)
@@ -1772,13 +1774,8 @@ class AudioPlayerService : Service() {
         }
         val position = if (customPosition >= 0L) customPosition else (playerController?.currentTime?.value ?: 0L)
         val track = _currentTrack.value
-        val isFav = if (track != null) prefsManager.isFavorite(track.id) else false
-        val likeIcon = if (isFav) R.drawable.ic_notif_favorite else R.drawable.ic_notif_favorite_border
-        val likeCustomAction = PlaybackStateCompat.CustomAction.Builder(
-            ACTION_LIKE,
-            if (isFav) "Unlike" else "Like",
-            likeIcon
-        ).build()
+        val canLike = track?.canLike == true
+        val isFav = if (canLike && track != null) prefsManager.isFavorite(track.id) else false
 
         var actions = PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
@@ -1793,7 +1790,15 @@ class AudioPlayerService : Service() {
         val builder = PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(state, position, if (isPlaying) 1.0f else 0.0f, android.os.SystemClock.elapsedRealtime())
-            .addCustomAction(likeCustomAction)
+        if (canLike) {
+            val likeIcon = if (isFav) R.drawable.ic_notif_favorite else R.drawable.ic_notif_favorite_border
+            val likeCustomAction = PlaybackStateCompat.CustomAction.Builder(
+                ACTION_LIKE,
+                if (isFav) "Unlike" else "Like",
+                likeIcon
+            ).build()
+            builder.addCustomAction(likeCustomAction)
+        }
 
         mediaSession?.isActive = true
         mediaSession?.setPlaybackState(builder.build())
@@ -1820,13 +1825,15 @@ class AudioPlayerService : Service() {
         // Rebuilding the notification on every isPlaying emission called startForeground() and
         // re-read the favourite state on the main thread for nothing. The key covers everything
         // the visible card renders, so identical states skip the whole update.
-        val isFav = prefsManager.isFavorite(track.id)
+        val canLike = track.canLike
+        val isFav = if (canLike) prefsManager.isFavorite(track.id) else false
         val notificationKey = buildString {
             append(track.id).append('|')
             append(track.title).append('|')
             append(track.artist).append('|')
             append(track.album).append('|')
             append(isPlaying).append('|')
+            append(canLike).append('|')
             append(isFav).append('|')
             append(track.isRemoteTrack).append('|')
             append(artBitmap?.let { System.identityHashCode(it) } ?: 0)
@@ -1862,13 +1869,6 @@ class AudioPlayerService : Service() {
             buildMediaPendingIntent(ACTION_PREV)
         )
 
-        val likeIcon = if (isFav) R.drawable.ic_notif_favorite else R.drawable.ic_notif_favorite_border
-        val likeAction = NotificationCompat.Action(
-            likeIcon,
-            if (isFav) "Unlike" else "Like",
-            buildMediaPendingIntent(ACTION_LIKE)
-        )
-
         val builder = NotificationCompat.Builder(this, notificationChannelId)
             .setContentTitle(track.title)
             .setContentText(track.artist)
@@ -1887,7 +1887,18 @@ class AudioPlayerService : Service() {
             .addAction(prevAction)
             .addAction(playPauseAction)
             .addAction(nextAction)
-            .addAction(likeAction)
+            .apply {
+                if (canLike) {
+                    val likeIcon = if (isFav) R.drawable.ic_notif_favorite else R.drawable.ic_notif_favorite_border
+                    addAction(
+                        NotificationCompat.Action(
+                            likeIcon,
+                            if (isFav) "Unlike" else "Like",
+                            buildMediaPendingIntent(ACTION_LIKE)
+                        )
+                    )
+                }
+            }
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setMediaSession(mediaSession?.sessionToken)

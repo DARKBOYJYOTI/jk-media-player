@@ -68,13 +68,17 @@ data class AudioItem(
     val folderPath: String = "",
     val formatBadge: String = "Hi-Res Audio",
     val isFavorite: Boolean = false,
-    val dateAdded: Long = 0L
+    val dateAdded: Long = 0L,
+    val isExternalPlayback: Boolean = false
 ) {
     val durationFormatted: String
         get() = formatDuration(duration)
 
     val isRemoteTrack: Boolean
         get() = path.startsWith("jkext://") || path.startsWith("http://") || path.startsWith("https://")
+
+    val canLike: Boolean
+        get() = !isExternalPlayback && folderName != "Network Streams"
 
     val shareableRemoteUrl: String?
         get() {

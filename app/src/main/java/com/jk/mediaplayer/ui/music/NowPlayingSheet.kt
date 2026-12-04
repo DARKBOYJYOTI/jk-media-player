@@ -1309,37 +1309,39 @@ fun NowPlayingSheet(
                 val pillBg = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0x10000000)
                 val pillBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0x18000000)
 
-                // Standalone Like Pill Button (works for both local and online/extension tracks)
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isLiked) MusicRed.copy(alpha = 0.22f) else pillBg,
-                    border = BorderStroke(1.dp, if (isLiked) MusicRed.copy(alpha = 0.45f) else pillBorder),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable {
-                            onToggleLike()
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // Standalone Like Pill Button (hidden for shared URLs and external file-manager playback)
+                if (track.canLike) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isLiked) MusicRed.copy(alpha = 0.22f) else pillBg,
+                        border = BorderStroke(1.dp, if (isLiked) MusicRed.copy(alpha = 0.45f) else pillBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                onToggleLike()
+                            }
                     ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt,
-                            contentDescription = "Like",
-                            tint = if (isLiked) MusicRed else playerTextColorPrimary.copy(alpha = 0.85f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isLiked) "Liked" else "Like",
-                            color = if (isLiked) MusicRed else playerTextColorPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt,
+                                contentDescription = "Like",
+                                tint = if (isLiked) MusicRed else playerTextColorPrimary.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isLiked) "Liked" else "Like",
+                                color = if (isLiked) MusicRed else playerTextColorPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.width(10.dp))
                 }
-                Spacer(modifier = Modifier.width(10.dp))
 
                 // Lyrics Pill Toggle
                 Surface(
