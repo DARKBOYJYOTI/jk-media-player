@@ -1493,8 +1493,10 @@ class AudioPlayerService : Service() {
 
     fun toggleLike() {
         val track = _currentTrack.value ?: return
-        if (track.isRemoteTrack) return
-        toggleFavorite(track.id)
+        prefsManager.toggleFavoriteTrack(track)
+        _favoriteTrackIds.value = prefsManager.getFavorites()
+        updateTrackMetadataAndNotification(track, playerController?.isPlaying?.value == true)
+        updatePlaybackState(playerController?.isPlaying?.value == true)
     }
 
     fun toggleFavorite(trackId: Long) {
@@ -1704,9 +1706,7 @@ class AudioPlayerService : Service() {
         val builder = PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(state, position, if (isPlaying) 1.0f else 0.0f, android.os.SystemClock.elapsedRealtime())
-        if (track?.isRemoteTrack != true) {
-            builder.addCustomAction(likeCustomAction)
-        }
+            .addCustomAction(likeCustomAction)
 
         mediaSession?.isActive = true
         mediaSession?.setPlaybackState(builder.build())
@@ -1733,7 +1733,7 @@ class AudioPlayerService : Service() {
         // Rebuilding the notification on every isPlaying emission called startForeground() and
         // re-read the favourite state on the main thread for nothing. The key covers everything
         // the visible card renders, so identical states skip the whole update.
-        val isFav = !track.isRemoteTrack && prefsManager.isFavorite(track.id)
+        val isFav = prefsManager.isFavorite(track.id)
         val notificationKey = buildString {
             append(track.id).append('|')
             append(track.title).append('|')
@@ -1800,11 +1800,7 @@ class AudioPlayerService : Service() {
             .addAction(prevAction)
             .addAction(playPauseAction)
             .addAction(nextAction)
-            .apply {
-                if (!track.isRemoteTrack) {
-                    addAction(likeAction)
-                }
-            }
+            .addAction(likeAction)
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setMediaSession(mediaSession?.sessionToken)

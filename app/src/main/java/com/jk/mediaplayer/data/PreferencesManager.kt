@@ -419,6 +419,7 @@ class PreferencesManager(context: Context) {
         val idStr = trackId.toString()
         val isFav = if (current.contains(idStr)) {
             current.remove(idStr)
+            removeLikedRemoteTrack(trackId)
             false
         } else {
             current.add(idStr)
@@ -427,6 +428,104 @@ class PreferencesManager(context: Context) {
         prefs.edit().putStringSet("favorite_tracks", current).apply()
         playlistVersion++
         return isFav
+    }
+
+    /**
+     * Toggles favorite state for both local and online/extension tracks.
+     * For remote tracks, also persists lightweight AudioItem metadata so they appear in Liked Music.
+     */
+    fun toggleFavoriteTrack(track: com.jk.mediaplayer.model.AudioItem): Boolean {
+        val current = getFavorites().toMutableSet()
+        val idStr = track.id.toString()
+        val isFav = if (current.contains(idStr)) {
+            current.remove(idStr)
+            if (track.isRemoteTrack) removeLikedRemoteTrack(track.id)
+            false
+        } else {
+            current.add(idStr)
+            if (track.isRemoteTrack) saveLikedRemoteTrack(track)
+            true
+        }
+        prefs.edit().putStringSet("favorite_tracks", current).apply()
+        playlistVersion++
+        return isFav
+    }
+
+    private fun saveLikedRemoteTrack(track: com.jk.mediaplayer.model.AudioItem) {
+        try {
+            val existing = getLikedRemoteTracksRaw().filterNot { it.id == track.id || it.path == track.path }
+            val updated = listOf(track) + existing
+            writeLikedRemoteTracks(updated)
+        } catch (_: Exception) {}
+    }
+
+    private fun removeLikedRemoteTrack(trackId: Long) {
+        try {
+            val existing = getLikedRemoteTracksRaw()
+            if (existing.none { it.id == trackId }) return
+            writeLikedRemoteTracks(existing.filterNot { it.id == trackId })
+        } catch (_: Exception) {}
+    }
+
+    private fun writeLikedRemoteTracks(tracks: List<com.jk.mediaplayer.model.AudioItem>) {
+        val arr = org.json.JSONArray()
+        tracks.forEach { t ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("artist", t.artist)
+                    put("album", t.album)
+                    put("duration", t.duration)
+                    put("path", t.path)
+                    put("uri", t.uri.toString())
+                    put("onlineArtUrl", t.onlineArtUrl ?: "")
+                    put("formatBadge", t.formatBadge)
+                    put("folderName", t.folderName)
+                }
+            )
+        }
+        prefs.edit().putString("liked_remote_tracks_json", arr.toString()).apply()
+    }
+
+    private fun getLikedRemoteTracksRaw(): List<com.jk.mediaplayer.model.AudioItem> {
+        val raw = prefs.getString("liked_remote_tracks_json", null) ?: return emptyList()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val list = ArrayList<com.jk.mediaplayer.model.AudioItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val path = o.optString("path", "")
+                if (path.isBlank()) continue
+                val uriStr = o.optString("uri", path).ifBlank { path }
+                list.add(
+                    com.jk.mediaplayer.model.AudioItem(
+                        id = o.optLong("id", path.hashCode().toLong()),
+                        title = o.optString("title", "Unknown Track"),
+                        artist = o.optString("artist", "Unknown Artist"),
+                        album = o.optString("album", "Online"),
+                        duration = o.optLong("duration", 0L),
+                        path = path,
+                        uri = android.net.Uri.parse(uriStr),
+                        albumArtUri = null,
+                        onlineArtUrl = o.optString("onlineArtUrl", "").takeIf { it.isNotBlank() },
+                        folderName = o.optString("folderName", "Online"),
+                        folderPath = "",
+                        formatBadge = o.optString("formatBadge", "Online"),
+                        isFavorite = true
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun getLikedRemoteTracks(): List<com.jk.mediaplayer.model.AudioItem> {
+        val favIds = getFavorites()
+        if (favIds.isEmpty()) return emptyList()
+        return getLikedRemoteTracksRaw().filter { favIds.contains(it.id.toString()) }
     }
 
     fun isFavorite(trackId: Long): Boolean {

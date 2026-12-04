@@ -262,8 +262,11 @@ fun MusicScreen(
     val coroutineScope = rememberCoroutineScope()
     val playlistVersion = com.jk.mediaplayer.data.PreferencesManager.playlistVersion
     val favoriteIds = remember(tracks, playlistVersion) { prefsManager.getFavorites() }
-    val likedTracks = remember(tracks, favoriteIds) {
-        tracks.filter { favoriteIds.contains(it.id.toString()) }
+    val likedRemoteTracks = remember(playlistVersion) { prefsManager.getLikedRemoteTracks() }
+    val likedTracks = remember(tracks, favoriteIds, likedRemoteTracks) {
+        val localLiked = tracks.filter { favoriteIds.contains(it.id.toString()) }
+        val localIds = localLiked.mapTo(HashSet()) { it.id }
+        likedRemoteTracks.filter { it.id !in localIds } + localLiked
     }
 
     // Compute artists, albums, folders, and recently-added order off the UI thread so edits,
@@ -381,7 +384,9 @@ fun MusicScreen(
     LaunchedEffect(tracks, albums, artists, playlistVersion, refreshSeed) {
         withContext(Dispatchers.Default) {
             val favIds = prefsManager.getFavorites()
-            val computedLiked = tracks.filter { favIds.contains(it.id.toString()) }
+            val localLiked = tracks.filter { favIds.contains(it.id.toString()) }
+            val localLikedIds = localLiked.mapTo(HashSet()) { it.id }
+            val computedLiked = prefsManager.getLikedRemoteTracks().filter { it.id !in localLikedIds } + localLiked
             val trackMap = tracks.associateBy { it.id }
             val allTrackIds = tracks.map { it.id }
             val recentlyPlayedIds = prefsManager.getRecentlyPlayedTrackIds()
@@ -858,7 +863,7 @@ fun MusicScreen(
                         val activePl = selectedPlaylist ?: lastPlaylist
                         if (activePl != null) {
                         val currentSelectedName = activePl.first
-                        val currentSelectedTracks = remember(activePl, tracks, favoriteIds) {
+                        val currentSelectedTracks = remember(activePl, tracks, likedTracks) {
                             if (currentSelectedName.equals("Ringtones", ignoreCase = true)) {
                                 val customPl = prefsManager.getCustomPlaylists().firstOrNull { it.name.equals("Ringtones", ignoreCase = true) }
                                 val ids: List<Long> = customPl?.trackIds ?: emptyList()
@@ -868,7 +873,7 @@ fun MusicScreen(
                                     it.title.contains("(ringtone)", ignoreCase = true)
                                 }
                             } else if (currentSelectedName.equals("Liked Music", ignoreCase = true)) {
-                                tracks.filter { favoriteIds.contains(it.id.toString()) }
+                                likedTracks
                             } else {
                                 activePl.second
                             }
@@ -4104,8 +4109,11 @@ fun PlaylistsSectionView(
     }
     val playlistVersion = com.jk.mediaplayer.data.PreferencesManager.playlistVersion
     val favoriteIds = remember(tracks, playlistVersion) { prefsManager.getFavorites() }
-    val likedTracks = remember(tracks, favoriteIds) {
-        tracks.filter { favoriteIds.contains(it.id.toString()) }
+    val likedRemoteTracks = remember(playlistVersion) { prefsManager.getLikedRemoteTracks() }
+    val likedTracks = remember(tracks, favoriteIds, likedRemoteTracks) {
+        val localLiked = tracks.filter { favoriteIds.contains(it.id.toString()) }
+        val localIds = localLiked.mapTo(HashSet()) { it.id }
+        likedRemoteTracks.filter { it.id !in localIds } + localLiked
     }
     val trackMap = remember(tracks) { tracks.associateBy { it.id } }
     val recentlyPlayedIds = remember(playlistVersion) { prefsManager.getRecentlyPlayedTrackIds() }
