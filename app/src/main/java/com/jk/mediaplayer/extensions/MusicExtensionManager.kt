@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import com.jk.mediaplayer.data.AppUpdateChecker
 import com.jk.mediaplayer.data.PreferencesManager
+import com.jk.mediaplayer.model.AlbumItem
 import com.jk.mediaplayer.model.AudioItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -43,6 +44,8 @@ object MusicExtensionManager {
     private const val METHOD_RESOLVE = "resolve"
     private const val METHOD_RELATED = "related"
     private const val METHOD_HOME_MIX = "home_mix"
+    private const val METHOD_HOME_ALBUMS = "home_albums"
+    private const val METHOD_ALBUM_TRACKS = "album_tracks"
 
     data class InstalledExtension(
         val packageName: String,
@@ -610,6 +613,146 @@ object MusicExtensionManager {
                         formatBadge = ext.name,
                         isFavorite = false,
                         dateAdded = 0L
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun onlineAlbumsCacheFile(context: Context): java.io.File {
+        return java.io.File(context.cacheDir, "online_albums_cache.json")
+    }
+
+    /** Returns cached online albums from cacheDir (0 bytes in User Data) so Home renders immediately. */
+    fun getCachedOnlineAlbums(context: Context): List<AlbumItem> {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return emptyList()
+        val extByAuthority = enabled.associateBy { it.authority }
+        return try {
+            val file = onlineAlbumsCacheFile(context)
+            if (!file.exists()) return emptyList()
+            val arr = JSONArray(file.readText())
+            val out = ArrayList<AlbumItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val browseId = obj.optString("id").trim()
+                val authority = obj.optString("authority").trim()
+                val title = obj.optString("title").trim()
+                if (browseId.isBlank() || authority.isBlank() || title.isBlank()) continue
+                if (authority !in extByAuthority) continue
+                val artist = obj.optString("artist").trim().ifBlank { "Various Artists" }
+                val artworkUrl = obj.optString("artworkUrl").trim().takeIf { isSafeStreamUrl(it) }
+                out.add(
+                    AlbumItem(
+                        name = title,
+                        artist = artist,
+                        albumArtUri = null,
+                        tracks = emptyList(),
+                        onlineArtUrl = artworkUrl,
+                        remoteBrowseId = browseId,
+                        remoteAuthority = authority
+                    )
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveCachedOnlineAlbums(context: Context, albums: List<AlbumItem>) {
+        try {
+            val arr = JSONArray()
+            albums.take(24).forEach { a ->
+                val browseId = a.remoteBrowseId ?: return@forEach
+                val authority = a.remoteAuthority ?: return@forEach
+                arr.put(
+                    JSONObject()
+                        .put("id", browseId)
+                        .put("authority", authority)
+                        .put("title", a.name)
+                        .put("artist", a.artist)
+                        .put("artworkUrl", a.onlineArtUrl.orEmpty())
+                )
+            }
+            onlineAlbumsCacheFile(context).writeText(arr.toString())
+        } catch (_: Exception) {}
+    }
+
+    /** Fetches New Release & Trending online albums from enabled extensions and caches them in cacheDir. */
+    suspend fun fetchOnlineAlbums(context: Context, limit: Int = 18): List<AlbumItem> = withContext(Dispatchers.IO) {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return@withContext emptyList()
+        val combined = ArrayList<AlbumItem>()
+        val seen = HashSet<String>()
+        for (ext in enabled) {
+            val parsed = withTimeoutOrNull(14_000L) {
+                try {
+                    val uri = Uri.parse("content://${ext.authority}")
+                    val extras = Bundle().apply { putInt("limit", limit) }
+                    val res = context.contentResolver.call(uri, METHOD_HOME_ALBUMS, null, extras)
+                    val json = res?.getString("albums_json").orEmpty()
+                    if (json.isBlank()) emptyList() else parseAlbumsJson(json, ext)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }.orEmpty()
+            for (a in parsed) {
+                val key = "${a.remoteAuthority}:${a.remoteBrowseId}"
+                if (seen.add(key)) combined.add(a)
+                if (combined.size >= limit) break
+            }
+            if (combined.size >= limit) break
+        }
+        if (combined.isNotEmpty()) {
+            saveCachedOnlineAlbums(context, combined)
+        }
+        combined
+    }
+
+    /** Fetches the full tracklist for an online album via the owning extension's `album_tracks` endpoint. */
+    suspend fun fetchOnlineAlbumTracks(
+        context: Context,
+        authority: String,
+        browseId: String
+    ): List<AudioItem> = withContext(Dispatchers.IO) {
+        val ext = getEnabledExtensions(context).firstOrNull { it.authority == authority }
+            ?: return@withContext emptyList()
+        withTimeoutOrNull(14_000L) {
+            try {
+                val uri = Uri.parse("content://${ext.authority}")
+                val res = context.contentResolver.call(uri, METHOD_ALBUM_TRACKS, browseId, null)
+                val json = res?.getString("tracks_json").orEmpty()
+                if (json.isBlank()) emptyList() else parseTracksJson(json, ext)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }.orEmpty()
+    }
+
+    private fun parseAlbumsJson(jsonStr: String, ext: InstalledExtension): List<AlbumItem> {
+        return try {
+            val arr = JSONArray(jsonStr)
+            val list = ArrayList<AlbumItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val browseId = obj.optString("id").trim()
+                val title = obj.optString("title").trim()
+                if (browseId.isBlank() || title.isBlank()) continue
+                val artist = obj.optString("artist").trim().ifBlank { "Various Artists" }
+                val artworkUrl = obj.optString("artworkUrl").trim().takeIf { isSafeStreamUrl(it) }
+                list.add(
+                    AlbumItem(
+                        name = title,
+                        artist = artist,
+                        albumArtUri = null,
+                        tracks = emptyList(),
+                        onlineArtUrl = artworkUrl,
+                        remoteBrowseId = browseId,
+                        remoteAuthority = ext.authority
                     )
                 )
             }

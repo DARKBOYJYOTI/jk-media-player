@@ -111,8 +111,14 @@ data class AlbumItem(
     val name: String,
     val artist: String,
     val albumArtUri: Uri?,
-    val tracks: List<AudioItem>
-)
+    val tracks: List<AudioItem>,
+    val onlineArtUrl: String? = null,
+    val remoteBrowseId: String? = null,
+    val remoteAuthority: String? = null
+) {
+    val isRemoteAlbum: Boolean
+        get() = !remoteBrowseId.isNullOrBlank() && !remoteAuthority.isNullOrBlank()
+}
 
 @Immutable
 data class LyricsLine(

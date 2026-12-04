@@ -208,6 +208,29 @@ fun MusicScreen(
     var selectedFolder by remember { mutableStateOf<AudioFolder?>(null) }
     var selectedArtist by remember { mutableStateOf<ArtistItem?>(null) }
     var selectedAlbum by remember { mutableStateOf<AlbumItem?>(null) }
+    var isLoadingRemoteAlbum by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedAlbum?.remoteBrowseId, selectedAlbum?.remoteAuthority) {
+        val current = selectedAlbum
+        val browseId = current?.remoteBrowseId
+        val authority = current?.remoteAuthority
+        if (current != null && !browseId.isNullOrBlank() && !authority.isNullOrBlank() && current.tracks.isEmpty()) {
+            isLoadingRemoteAlbum = true
+            try {
+                val fetched = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchOnlineAlbumTracks(
+                    context = context,
+                    authority = authority,
+                    browseId = browseId
+                )
+                if (selectedAlbum?.remoteBrowseId == browseId && selectedAlbum?.remoteAuthority == authority) {
+                    selectedAlbum = current.copy(tracks = fetched)
+                }
+            } finally {
+                isLoadingRemoteAlbum = false
+            }
+        } else {
+            isLoadingRemoteAlbum = false
+        }
+    }
     var selectedPlaylist by remember { mutableStateOf<Pair<String, List<AudioItem>>?>(null) }
     var detailsTrack by remember { mutableStateOf<AudioItem?>(null) }
     var tagEditorTrack by remember { mutableStateOf<AudioItem?>(null) }
@@ -971,6 +994,7 @@ fun MusicScreen(
                         AlbumTracksView(
                             contentBottomPadding = listBottomPadding,
                             album = activeAlbum,
+                            isLoadingTracks = isLoadingRemoteAlbum && activeAlbum.isRemoteAlbum,
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = smartTrackClick,
@@ -1421,6 +1445,28 @@ fun HomeSectionView(
             else emptyList()
         )
     }
+    var onlineAlbums by remember(hasEnabledExtensions) {
+        mutableStateOf(
+            if (hasEnabledExtensions) com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedOnlineAlbums(context)
+            else emptyList()
+        )
+    }
+
+    LaunchedEffect(hasEnabledExtensions, isOnline, refreshSeed) {
+        if (!hasEnabledExtensions) {
+            onlineAlbums = emptyList()
+            return@LaunchedEffect
+        }
+        if (onlineAlbums.isEmpty()) {
+            val cached = com.jk.mediaplayer.extensions.MusicExtensionManager.getCachedOnlineAlbums(context)
+            if (cached.isNotEmpty()) onlineAlbums = cached
+        }
+        if (!isOnline) return@LaunchedEffect
+        val fresh = com.jk.mediaplayer.extensions.MusicExtensionManager.fetchOnlineAlbums(context, limit = 18)
+        if (fresh.isNotEmpty()) {
+            onlineAlbums = fresh
+        }
+    }
 
     LaunchedEffect(hasEnabledExtensions, isOnline, refreshSeed) {
         if (!hasEnabledExtensions) {
@@ -1808,6 +1854,38 @@ fun HomeSectionView(
                                 modifier = Modifier.weight(1f),
                                 onClick = { onOpenPlaylist("Most Played", mostPlayedTracks) }
                             )
+                        }
+                    }
+                }
+            }
+
+            // 4b. "New Release Albums" Section (Online discovery via enabled extensions)
+            if (hasEnabledExtensions && onlineAlbums.isNotEmpty()) {
+                item(key = "home_online_albums", contentType = "home_online_albums_row") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 24.dp)
+                    ) {
+                        HomeSectionHeader(title = "New Release Albums")
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(
+                                onlineAlbums,
+                                key = { "online_album_${it.remoteAuthority}_${it.remoteBrowseId}" }
+                            ) { album ->
+                                SpeedDialAlbumCard(
+                                    album = album,
+                                    onClick = { onAlbumClick(album) },
+                                    modifier = Modifier.width(152.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -3015,10 +3093,11 @@ fun SpeedDialAlbumCard(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val textColorPrimary = if (isDark) Color.White else Color(0xFF1A1C1E)
     val textColorSecondary = if (isDark) Color(0xFFAAAAAA) else Color(0xFF757575)
-    val imageRequest = remember(album.name, album.albumArtUri) {
+    val imageRequest = remember(album.name, album.albumArtUri, album.onlineArtUrl) {
+        val model: Any = album.onlineArtUrl?.takeIf { it.isNotBlank() } ?: album
         ImageRequest.Builder(context)
-            .data(album)
-            .memoryCacheKey("album_${album.name}_${album.artist}")
+            .data(model)
+            .memoryCacheKey("album_${album.remoteBrowseId ?: album.name}_${album.artist}")
             .size(240)
             .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
             .crossfade(false)
@@ -3053,6 +3132,24 @@ fun SpeedDialAlbumCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (album.isRemoteAlbum) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = "Online Album",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -3905,6 +4002,7 @@ fun ArtistTracksView(
 fun AlbumTracksView(
     contentBottomPadding: Dp = 12.dp,
     album: AlbumItem,
+    isLoadingTracks: Boolean = false,
     currentTrack: AudioItem?,
     isPlaying: Boolean = false,
     onTrackClick: (List<AudioItem>, Int, String?) -> Unit,
@@ -3920,11 +4018,14 @@ fun AlbumTracksView(
     onBlacklistTrack: (AudioItem) -> Unit = {}
 ) {
     val headerFadePx = with(androidx.compose.ui.platform.LocalDensity.current) { 260.dp.toPx() }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Box(modifier = Modifier.fillMaxSize()) {
         // Same masked treatment as the artist page: the top of the artwork fades into the page
         // colour, so the header never ends on a hard edge.
         AsyncImage(
-            model = remember(album.name, album.albumArtUri) { album },
+            model = remember(album.name, album.albumArtUri, album.onlineArtUrl) {
+                album.onlineArtUrl?.takeIf { it.isNotBlank() } ?: album
+            },
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -3950,41 +4051,63 @@ fun AlbumTracksView(
                 }
         )
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 4.dp, bottom = contentBottomPadding, start = 12.dp, end = 12.dp)
-        ) {
-            itemsIndexed(album.tracks, key = { _, item -> item.id }, contentType = { _, _ -> "track" }) { index, track ->
-                QuickPickTrackRow(
-                    track = track,
-                    isPlayingThis = track.id == currentTrack?.id,
-                    isPlaying = isPlaying,
-                    onClick = { onTrackClick(album.tracks, index, album.name) },
-                    onPlayNext = onPlayNext,
-                    onAddToQueue = onAddToQueue,
-                    onGoToAlbum = onGoToAlbum,
-                    onGoToArtist = onGoToArtist,
-                    onShowDetails = onShowDetails,
-                    onOpenTagEditor = onOpenTagEditor,
-                    onOpenRingtoneCutter = onOpenRingtoneCutter,
-                    onDeleteTrack = onDeleteTrack,
-                    onBlacklistTrack = onBlacklistTrack
+        if (isLoadingTracks && album.tracks.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = MusicRed, modifier = Modifier.size(34.dp))
+            }
+        } else if (album.isRemoteAlbum && album.tracks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Could not load album tracks right now. Check your internet connection and try again.",
+                    color = if (isDark) Color(0xFFA0A3B5) else Color(0xFF6B7280),
+                    fontSize = 14.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = contentBottomPadding, start = 12.dp, end = 12.dp)
+            ) {
+                itemsIndexed(album.tracks, key = { _, item -> item.id }, contentType = { _, _ -> "track" }) { index, track ->
+                    QuickPickTrackRow(
+                        track = track,
+                        isPlayingThis = track.id == currentTrack?.id,
+                        isPlaying = isPlaying,
+                        onClick = { onTrackClick(album.tracks, index, album.name) },
+                        onPlayNext = onPlayNext,
+                        onAddToQueue = onAddToQueue,
+                        onGoToAlbum = onGoToAlbum,
+                        onGoToArtist = onGoToArtist,
+                        onShowDetails = onShowDetails,
+                        onOpenTagEditor = onOpenTagEditor,
+                        onOpenRingtoneCutter = onOpenRingtoneCutter,
+                        onDeleteTrack = onDeleteTrack,
+                        onBlacklistTrack = onBlacklistTrack
+                    )
+                }
             }
         }
 
-        val fabBottomPadding by androidx.compose.animation.core.animateDpAsState(
-            targetValue = if (currentTrack != null) 80.dp else 16.dp,
-            label = "fabBottom"
-        )
+        if (album.tracks.isNotEmpty()) {
+            val fabBottomPadding by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (currentTrack != null) 80.dp else 16.dp,
+                label = "fabBottom"
+            )
 
-        FloatingPlayShuffleButton(
-            onPlayAll = { onPlayAllOrShuffle(album.tracks, album.name, false) },
-            onShuffleAll = { onPlayAllOrShuffle(album.tracks, album.name, true) },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = fabBottomPadding)
-        )
+            FloatingPlayShuffleButton(
+                onPlayAll = { onPlayAllOrShuffle(album.tracks, album.name, false) },
+                onShuffleAll = { onPlayAllOrShuffle(album.tracks, album.name, true) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = fabBottomPadding)
+            )
+        }
     }
 }
 
