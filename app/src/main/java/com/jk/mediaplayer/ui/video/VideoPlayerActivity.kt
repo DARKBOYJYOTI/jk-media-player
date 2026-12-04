@@ -2437,7 +2437,7 @@ fun GestureVideoPlayerScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = Color.Black.copy(alpha = 0.88f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
-                shadowElevation = 12.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .defaultMinSize(minWidth = 180.dp)
@@ -2478,9 +2478,9 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF14151D).copy(alpha = 0.98f),
+                color = Color(0xFF14151D).copy(alpha = 0.92f),
                 border = BorderStroke(2.dp, VideoIndigo),
-                shadowElevation = 14.dp
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
@@ -2515,7 +2515,7 @@ fun GestureVideoPlayerScreen(
                 shape = RoundedCornerShape(20.dp),
                 color = Color.Black.copy(alpha = 0.88f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
-                shadowElevation = 12.dp
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 11.dp),
@@ -2554,7 +2554,7 @@ fun GestureVideoPlayerScreen(
                 shape = RoundedCornerShape(20.dp),
                 color = Color.Black.copy(alpha = 0.85f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
-                shadowElevation = 10.dp
+                shadowElevation = 0.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2599,7 +2599,7 @@ fun GestureVideoPlayerScreen(
                 shape = RoundedCornerShape(20.dp),
                 color = Color.Black.copy(alpha = 0.88f),
                 border = BorderStroke(1.5.dp, pillColor),
-                shadowElevation = 10.dp
+                shadowElevation = 0.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2635,7 +2635,7 @@ fun GestureVideoPlayerScreen(
                 shape = RoundedCornerShape(32.dp),
                 color = Color.Black.copy(alpha = 0.75f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                shadowElevation = 8.dp
+                shadowElevation = 0.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2671,7 +2671,7 @@ fun GestureVideoPlayerScreen(
                 shape = RoundedCornerShape(32.dp),
                 color = Color.Black.copy(alpha = 0.75f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                shadowElevation = 8.dp
+                shadowElevation = 0.dp
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2739,7 +2739,7 @@ fun GestureVideoPlayerScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = Color.Black.copy(alpha = 0.88f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
-                shadowElevation = 12.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .defaultMinSize(minWidth = 180.dp)
