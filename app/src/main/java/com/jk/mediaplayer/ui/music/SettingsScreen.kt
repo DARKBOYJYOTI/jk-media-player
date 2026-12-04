@@ -2,6 +2,7 @@ package com.jk.mediaplayer.ui.music
 
 import com.jk.mediaplayer.ui.common.AboutTosHelpView
 import com.jk.mediaplayer.ui.common.AppToast
+import kotlinx.coroutines.launch
 
 
 import androidx.compose.foundation.Image
@@ -105,6 +106,7 @@ fun SettingsScreen(
 
     var showPlayPartyHelpDialog by remember { mutableStateOf(false) }
     val mainSettingsScrollState = rememberScrollState()
+    val settingsScope = rememberCoroutineScope()
 
     Box(modifier = modifier.fillMaxSize()) {
         BackHandler(enabled = activeBlacklistSubScreen == null) {
@@ -352,6 +354,7 @@ fun SettingsScreen(
                         textPrimary = textPrimary,
                         textSecondary = textSecondary,
                         onClick = {
+                            MediaScanner.cachedMusic = null
                             onRescanLibrary()
                             AppToast.show("Rescanning music library...")
                         }
@@ -643,10 +646,18 @@ fun SettingsScreen(
                     confirmButton = {
                         TextButton(onClick = {
                             showClearCacheConfirm = false
-                            try { context.cacheDir.deleteRecursively() } catch (_: Exception) {}
-                            prefsManager.clearMetadataCache()
-                            OnlineMetadataFetcher.clearMemoryCache()
-                            AppToast.show("Temporary storage cleared")
+                            settingsScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val freedBytes = clearAppTemporaryStorage(context, prefsManager, includeLyrics = true)
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    val mb = freedBytes / (1024.0 * 1024.0)
+                                    val msg = if (mb >= 0.1) {
+                                        String.format(java.util.Locale.US, "Cleared %.1f MB of temporary storage", mb)
+                                    } else {
+                                        "Temporary storage cleared"
+                                    }
+                                    AppToast.show(msg)
+                                }
+                            }
                         }) { Text("Clear", color = MusicRed) }
                     },
                     dismissButton = {
@@ -1857,4 +1868,56 @@ private fun PlayPartySettingsPageContent(
             }
         )
     }
+}
+
+private fun directorySizeBytes(dir: java.io.File): Long {
+    if (!dir.exists()) return 0L
+    if (dir.isFile) return dir.length()
+    var sum = 0L
+    dir.listFiles()?.forEach { child ->
+        sum += directorySizeBytes(child)
+    }
+    return sum
+}
+
+internal fun clearAppTemporaryStorage(
+    context: android.content.Context,
+    prefsManager: PreferencesManager,
+    includeLyrics: Boolean
+): Long {
+    val appCtx = context.applicationContext
+    var freedBytes = 0L
+    try {
+        freedBytes += directorySizeBytes(appCtx.cacheDir)
+        appCtx.cacheDir.listFiles()?.forEach { child ->
+            try { child.deleteRecursively() } catch (_: Exception) {}
+        }
+    } catch (_: Exception) {}
+    if (includeLyrics) {
+        try {
+            val lyricsDir = java.io.File(appCtx.filesDir, "lyrics")
+            freedBytes += directorySizeBytes(lyricsDir)
+            if (lyricsDir.exists()) lyricsDir.deleteRecursively()
+        } catch (_: Exception) {}
+    }
+    try {
+        // Also clear any legacy filesDir artwork folders if still present
+        listOf("album_art", "artist_images", "video_posters", "video_metadata").forEach { name ->
+            val legacy = java.io.File(appCtx.filesDir, name)
+            if (legacy.exists()) {
+                freedBytes += directorySizeBytes(legacy)
+                legacy.deleteRecursively()
+            }
+        }
+    } catch (_: Exception) {}
+    try {
+        appCtx.getSharedPreferences("album_art_color_cache", android.content.Context.MODE_PRIVATE)
+            .edit().clear().apply()
+    } catch (_: Exception) {}
+    try {
+        coil.Coil.imageLoader(appCtx).memoryCache?.clear()
+    } catch (_: Exception) {}
+    prefsManager.clearMetadataCache()
+    OnlineMetadataFetcher.clearMemoryCache()
+    return freedBytes
 }

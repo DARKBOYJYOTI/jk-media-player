@@ -2,6 +2,7 @@ package com.jk.mediaplayer.ui.video
 
 import com.jk.mediaplayer.ui.common.AboutTosHelpView
 import com.jk.mediaplayer.ui.common.AppToast
+import kotlinx.coroutines.launch
 
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
@@ -316,8 +317,9 @@ fun VideoSettingsScreen(
                                 textPrimary = textPrimary,
                                 textSecondary = textSecondary
                             ) {
+                                MediaScanner.cachedVideoFolders = null
                                 onRescanLibrary()
-                                AppToast.show("Video library rescanned")
+                                AppToast.show("Rescanning video library...")
                             }
                             Spacer(modifier = Modifier.height(9.dp))
                             VideoSettingsQuickAction(
@@ -1373,8 +1375,22 @@ fun VideoSettingsScreen(
                     confirmButton = {
                         TextButton(onClick = {
                             showClearCacheConfirm = false
-                            try { context.cacheDir.deleteRecursively() } catch (_: Exception) {}
-                            AppToast.show("Temporary storage cleared")
+                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                val freedBytes = com.jk.mediaplayer.ui.music.clearAppTemporaryStorage(
+                                    context,
+                                    prefsManager,
+                                    includeLyrics = false
+                                )
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    val mb = freedBytes / (1024.0 * 1024.0)
+                                    val msg = if (mb >= 0.1) {
+                                        String.format(java.util.Locale.US, "Cleared %.1f MB of temporary storage", mb)
+                                    } else {
+                                        "Temporary storage cleared"
+                                    }
+                                    AppToast.show(msg)
+                                }
+                            }
                         }) { Text("Clear", color = VideoIndigo) }
                     },
                     dismissButton = {
