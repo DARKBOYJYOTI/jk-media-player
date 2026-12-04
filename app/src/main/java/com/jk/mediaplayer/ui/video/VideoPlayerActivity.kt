@@ -3044,18 +3044,6 @@ fun GestureVideoPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Transparent)
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                val anyPressed = event.changes.any { it.pressed }
-                                isHudTouchActive = anyPressed
-                                if (anyPressed || event.changes.any { !it.pressed && it.previousPressed }) {
-                                    hudInteractionTick++
-                                }
-                            }
-                        }
-                    }
             ) {
                 // 1. Top Action Bar Area (Gradient scrim only at top, center stays bright)
                 if (!isLocked) {
@@ -3063,6 +3051,18 @@ fun GestureVideoPlayerScreen(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        val anyPressed = event.changes.any { it.pressed }
+                                        isHudTouchActive = anyPressed
+                                        if (anyPressed || event.changes.any { !it.pressed && it.previousPressed }) {
+                                            hudInteractionTick++
+                                        }
+                                    }
+                                }
+                            }
                             .background(
                                 androidx.compose.ui.graphics.Brush.verticalGradient(
                                     colors = listOf(
@@ -3192,6 +3192,18 @@ fun GestureVideoPlayerScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        val anyPressed = event.changes.any { it.pressed }
+                                        isHudTouchActive = anyPressed
+                                        if (anyPressed || event.changes.any { !it.pressed && it.previousPressed }) {
+                                            hudInteractionTick++
+                                        }
+                                    }
+                                }
+                            }
                             .background(
                                 androidx.compose.ui.graphics.Brush.verticalGradient(
                                     colors = listOf(
