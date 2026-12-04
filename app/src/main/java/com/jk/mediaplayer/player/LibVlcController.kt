@@ -292,9 +292,10 @@ class LibVlcController(
                     bufferingJob = null
                     _isBuffering.value = false
                 } else if (!_isBuffering.value && bufferingJob == null) {
-                    // Debounce buffering dialog by 350ms so local frame seeks (<300ms) don't flicker!
+                    // Debounce buffering indicator by 500ms (matching online music) so quick
+                    // seeks/prerolls (<0.5s) never flicker a loading overlay.
                     bufferingJob = progressScope.launch {
-                        delay(350L)
+                        delay(500L)
                         if (mediaPlayer?.isPlaying == true || isSwitchingMedia) {
                             _isBuffering.value = true
                         }
@@ -679,7 +680,19 @@ class LibVlcController(
         // to decide whether a fade is safe. Mixing it with the wall clock made the difference a
         // large negative number, so the fade branch never ran.
         playbackStartTimeMs = SystemClock.elapsedRealtime()
-        _isBuffering.value = true
+        bufferingJob?.cancel()
+        bufferingJob = null
+        if (isVideoFlow) {
+            _isBuffering.value = false
+            bufferingJob = progressScope.launch {
+                delay(500L)
+                if (!firstTimeChangedSeen && _encounteredError.value == null && !hasEnded) {
+                    _isBuffering.value = true
+                }
+            }
+        } else {
+            _isBuffering.value = true
+        }
         _encounteredError.value = null
         lastPlayedPath = path
         lastPlayedUri = uri
@@ -1209,6 +1222,16 @@ class LibVlcController(
         lastTimeChangedAtRealtimeMs = 0L
         mediaPlayer?.time = target
         _currentTime.value = target
+        if (isVideoFlow && mediaPlayer?.isPlaying == true) {
+            bufferingJob?.cancel()
+            _isBuffering.value = false
+            bufferingJob = progressScope.launch {
+                delay(500L)
+                if (mediaPlayer?.isPlaying == true) {
+                    _isBuffering.value = true
+                }
+            }
+        }
     }
 
     /** True while a recent seek has not settled yet: position reads are not trustworthy. */

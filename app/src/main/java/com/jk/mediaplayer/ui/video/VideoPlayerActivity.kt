@@ -1147,6 +1147,11 @@ class VideoPlayerActivity : ComponentActivity() {
         val wasInPip = isInPipMode
         isInPipMode = false
         if (!isInPictureInPictureMode) {
+            // Leaving to Home / another app pauses playback and keeps it paused on return
+            // from Recents so the user can tap Play from the HUD (background audio & PiP unaffected).
+            if (!isChangingConfigurations) {
+                wasPlayingBeforePause = false
+            }
             // Save the active route's video volume and restore the device's original system volume
             // whenever leaving the player (Home, app switch, or closing).
             prefsManager.saveVideoVolumeForRoute(currentAudioRoute, getCurrentLogicalVolume())
@@ -1816,11 +1821,29 @@ fun GestureVideoPlayerScreen(
     // Double tap feedback
     var showRewindIndicator by remember { mutableStateOf(false) }
     var showForwardIndicator by remember { mutableStateOf(false) }
+    val rewindHandler = remember { Handler(Looper.getMainLooper()) }
+    val rewindRunnable = remember { Runnable { showRewindIndicator = false } }
+    val forwardHandler = remember { Handler(Looper.getMainLooper()) }
+    val forwardRunnable = remember { Runnable { showForwardIndicator = false } }
+
+    // Track active user touch on HUD controls or screen gestures so HUD never auto-hides mid-interaction
+    var isHudTouchActive by remember { mutableStateOf(false) }
+    var isGestureActive by remember { mutableStateOf(false) }
+    var hudInteractionTick by remember { mutableIntStateOf(0) }
 
     val hideHandler = remember { Handler(Looper.getMainLooper()) }
     val hideControlsRunnable = remember {
         Runnable {
-            if (!isLocked && !showSubtitleSheet && !showAudioTrackSheet && !showSpeedDialog && !showVideoInfoDialog && !showVideoOptimizationDialog) {
+            if (controller.isPlaying.value &&
+                !isLocked &&
+                !isHudTouchActive &&
+                !isGestureActive &&
+                !showSubtitleSheet &&
+                !showAudioTrackSheet &&
+                !showSpeedDialog &&
+                !showVideoInfoDialog &&
+                !showVideoOptimizationDialog
+            ) {
                 showControls = false
             }
         }
@@ -1844,33 +1867,106 @@ fun GestureVideoPlayerScreen(
         Runnable { showResizePill = false }
     }
 
+    fun dismissCenterTransientPills(keepResize: Boolean = false, keepZoom: Boolean = false) {
+        if (!keepResize) {
+            resizeHandler.removeCallbacks(resizeRunnable)
+            showResizePill = false
+        }
+        if (!keepZoom) {
+            zoomHandler.removeCallbacks(zoomRunnable)
+            showZoomPill = false
+        }
+    }
+
+    fun dismissDoubleTapPills(keepRewind: Boolean = false, keepForward: Boolean = false) {
+        if (!keepRewind) {
+            rewindHandler.removeCallbacks(rewindRunnable)
+            showRewindIndicator = false
+        }
+        if (!keepForward) {
+            forwardHandler.removeCallbacks(forwardRunnable)
+            showForwardIndicator = false
+        }
+    }
+
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxSystemVol = remember(audioManager) { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
 
     fun scheduleHideControls() {
         hideHandler.removeCallbacks(hideControlsRunnable)
-        if (!showSubtitleSheet && !showAudioTrackSheet && !showSpeedDialog && !showVideoInfoDialog && !showVideoOptimizationDialog) {
+        if (controller.isPlaying.value &&
+            !isLocked &&
+            !isHudTouchActive &&
+            !isGestureActive &&
+            !showSubtitleSheet &&
+            !showAudioTrackSheet &&
+            !showSpeedDialog &&
+            !showVideoInfoDialog &&
+            !showVideoOptimizationDialog
+        ) {
             hideHandler.postDelayed(hideControlsRunnable, 4000)
         }
     }
 
-    LaunchedEffect(showControls, showSubtitleSheet, showAudioTrackSheet, showSpeedDialog, showVideoInfoDialog, showVideoOptimizationDialog) {
-        if (showControls && !isLocked && !showSubtitleSheet && !showAudioTrackSheet && !showSpeedDialog && !showVideoInfoDialog && !showVideoOptimizationDialog) {
+    // Reset touch-active flag if controls are hidden while a button (e.g., Lock) is pressed
+    LaunchedEffect(showControls) {
+        if (!showControls) {
+            isHudTouchActive = false
+        }
+    }
+
+    // When video is paused, always show HUD (unless locked) and keep it visible until user taps
+    // blank space to hide or resumes playback.
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) {
+            hideHandler.removeCallbacks(hideControlsRunnable)
+            if (!isLocked) {
+                showControls = true
+            }
+        }
+    }
+
+    LaunchedEffect(
+        showControls,
+        isPlaying,
+        isLocked,
+        isHudTouchActive,
+        isGestureActive,
+        hudInteractionTick,
+        showSubtitleSheet,
+        showAudioTrackSheet,
+        showSpeedDialog,
+        showVideoInfoDialog,
+        showVideoOptimizationDialog
+    ) {
+        if (showControls &&
+            isPlaying &&
+            !isLocked &&
+            !isHudTouchActive &&
+            !isGestureActive &&
+            !showSubtitleSheet &&
+            !showAudioTrackSheet &&
+            !showSpeedDialog &&
+            !showVideoInfoDialog &&
+            !showVideoOptimizationDialog
+        ) {
             scheduleHideControls()
         } else {
             hideHandler.removeCallbacks(hideControlsRunnable)
         }
     }
 
-    // Resume from pause: show HUD controls and loading indicator while refreshing frame
+    // Resume from pause / returning from Recents: show HUD controls cleanly without auto-hiding while paused
     LaunchedEffect(resumeTrigger) {
         if (isInitialResumeCheck) {
             isInitialResumeCheck = false
             return@LaunchedEffect
         }
         if (!controller.isPlaying.value) {
-            showControls = true
-            scheduleHideControls()
+            hideHandler.removeCallbacks(hideControlsRunnable)
+            if (!isLocked) {
+                showControls = true
+            }
             isResumingFromPause = true
             controller.refreshPausedFrame()
             kotlinx.coroutines.delay(450L)
@@ -2179,12 +2275,15 @@ fun GestureVideoPlayerScreen(
                             kotlinx.coroutines.delay(400)
                             if (!hasMoved && !isLocked && !isPinching && !startedInGuardZone) {
                                 is2xActive = true
+                                dismissCenterTransientPills()
                                 isFastForwarding = true
                                 val speed2x = if (playbackSpeed >= 2.0f) (playbackSpeed * 1.5f).coerceAtMost(4.0f) else 2.0f
                                 controller.setSpeed(speed2x)
                             }
                         }
 
+                        isGestureActive = true
+                        try {
                         do {
                             val event = awaitPointerEvent()
                             if (isLocked) continue
@@ -2236,6 +2335,8 @@ fun GestureVideoPlayerScreen(
                                     zoomScale = scale
                                     val pct = (scale * 100f).roundToInt()
                                     manualZoomPercent = pct
+                                    dismissCenterTransientPills(keepZoom = true)
+                                    dismissDoubleTapPills()
                                     showZoomPill = true
                                     zoomHandler.removeCallbacks(zoomRunnable)
                                     zoomHandler.postDelayed(zoomRunnable, 1400)
@@ -2327,10 +2428,18 @@ fun GestureVideoPlayerScreen(
                             } else if (isHorizontal && !is2xActive) {
                                 val diffSeconds = (deltaX / 10).toLong()
                                 gestureSeekDiff = diffSeconds * 1000L
+                                if (!showSeekOverlay) {
+                                    dismissCenterTransientPills()
+                                    dismissDoubleTapPills()
+                                }
                                 showSeekOverlay = true
                                 change.consume()
                             }
                         } while (event.changes.any { it.pressed })
+                        } finally {
+                            isGestureActive = false
+                            hudInteractionTick++
+                        }
 
                         longPressJob.cancel()
 
@@ -2366,13 +2475,19 @@ fun GestureVideoPlayerScreen(
                                     if (initialX < screenWidth * 0.5f) {
                                         val target = (controller.currentTime.value - 10000L).coerceAtLeast(0L)
                                         controller.seekTo(target)
+                                        dismissCenterTransientPills()
+                                        dismissDoubleTapPills(keepRewind = true)
                                         showRewindIndicator = true
-                                        Handler(Looper.getMainLooper()).postDelayed({ showRewindIndicator = false }, 800)
+                                        rewindHandler.removeCallbacks(rewindRunnable)
+                                        rewindHandler.postDelayed(rewindRunnable, 800)
                                     } else {
                                         val target = (controller.currentTime.value + 10000L).coerceAtMost(controller.totalDuration.value)
                                         controller.seekTo(target)
+                                        dismissCenterTransientPills()
+                                        dismissDoubleTapPills(keepForward = true)
                                         showForwardIndicator = true
-                                        Handler(Looper.getMainLooper()).postDelayed({ showForwardIndicator = false }, 800)
+                                        forwardHandler.removeCallbacks(forwardRunnable)
+                                        forwardHandler.postDelayed(forwardRunnable, 800)
                                     }
                                 } else {
                                     lastTapTime = upTime
@@ -2401,8 +2516,24 @@ fun GestureVideoPlayerScreen(
                 }
         )
 
+        // Smart mutually-exclusive HUD pill visibility:
+        // Top slot priority: Brightness > Volume > 2X Speed > Low Battery > Subtitle font cache
+        // Center slot priority: Seek > Zoom > Resize > Loading/Buffering (buffering resumes automatically
+        // once a higher-priority transient pill dismisses).
+        val topBrightnessVisible = gestureBrightness >= 0f
+        val topVolumeVisible = gestureVolume >= 0 && !topBrightnessVisible
+        val topFastForwardVisible = isFastForwarding && !topBrightnessVisible && !topVolumeVisible
+        val topBatteryVisible = showBatteryWarningPill && !topBrightnessVisible && !topVolumeVisible && !topFastForwardVisible
+        val topFontCacheVisible = !isInPip &&
+            pendingSubtitleTrackId >= 0 &&
+            fontCacheState == com.jk.mediaplayer.player.SubtitleFontCacheManager.State.CACHING &&
+            !topBrightnessVisible && !topVolumeVisible && !topFastForwardVisible && !topBatteryVisible
+
+        val centerZoomVisible = showZoomPill && manualZoomPercent > 0 && !showSeekOverlay
+        val centerResizeVisible = showResizePill && !showSeekOverlay && !centerZoomVisible
+
         // Gesture HUD: Brightness Indicator (Top sleek horizontal pill)
-        if (gestureBrightness >= 0f) {
+        if (topBrightnessVisible) {
             TopPillHUD(
                 icon = Icons.Default.BrightnessMedium,
                 valueText = "${(gestureBrightness * 100).toInt()}%",
@@ -2415,7 +2546,7 @@ fun GestureVideoPlayerScreen(
         }
 
         // Gesture HUD: Volume Indicator (Top sleek horizontal pill with clean percentage, no "Boost" text)
-        if (gestureVolume >= 0) {
+        if (topVolumeVisible) {
             val boostAllowed = prefs.isVolumeBoostEnabled()
             val isBoost = gestureVolume > 100 && boostAllowed
             val maxVol = if (boostAllowed) 200f else 100f
@@ -2435,7 +2566,7 @@ fun GestureVideoPlayerScreen(
         if (showSeekOverlay) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color.Black.copy(alpha = 0.88f),
+                color = Color.Black.copy(alpha = 0.62f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp,
                 modifier = Modifier
@@ -2471,14 +2602,14 @@ fun GestureVideoPlayerScreen(
 
         // Center HUD Notification for Resize Mode (Original, Stretch, Cropped) - Perfectly centered in Root Box
         AnimatedVisibility(
-            visible = showResizePill,
+            visible = centerResizeVisible,
             enter = fadeIn() + scaleIn(),
             exit = fadeOut() + scaleOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF14151D).copy(alpha = 0.92f),
+                color = Color(0xFF14151D).copy(alpha = 0.64f),
                 border = BorderStroke(2.dp, VideoIndigo),
                 shadowElevation = 0.dp
             ) {
@@ -2506,14 +2637,14 @@ fun GestureVideoPlayerScreen(
 
         // Center HUD Notification for Manual Pinch-to-Zoom (MX Player style)
         AnimatedVisibility(
-            visible = showZoomPill && manualZoomPercent > 0,
+            visible = centerZoomVisible,
             enter = fadeIn(tween(100)),
             exit = fadeOut(tween(200)),
             modifier = Modifier.align(Alignment.Center)
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.88f),
+                color = Color.Black.copy(alpha = 0.62f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp
             ) {
@@ -2542,7 +2673,7 @@ fun GestureVideoPlayerScreen(
 
         // 2X Fast Forward Playback HUD (Positioned comfortably at top = 54.dp)
         AnimatedVisibility(
-            visible = isFastForwarding,
+            visible = topFastForwardVisible,
             enter = fadeIn() + scaleIn(),
             exit = fadeOut() + scaleOut(),
             modifier = Modifier
@@ -2552,7 +2683,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.85f),
+                color = Color.Black.copy(alpha = 0.62f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp
             ) {
@@ -2586,7 +2717,7 @@ fun GestureVideoPlayerScreen(
 
         // Smart Low Battery Warning Animated HUD Box (Positioned at top = 54.dp)
         AnimatedVisibility(
-            visible = showBatteryWarningPill,
+            visible = topBatteryVisible,
             enter = fadeIn(animationSpec = tween(200)) + scaleIn(animationSpec = tween(200)),
             exit = fadeOut(animationSpec = tween(200)) + scaleOut(animationSpec = tween(200)),
             modifier = Modifier
@@ -2597,7 +2728,7 @@ fun GestureVideoPlayerScreen(
             val pillColor = if (batteryWarningLevel <= 5) Color(0xFFFF2D55) else Color(0xFFFF9500)
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.88f),
+                color = Color.Black.copy(alpha = 0.64f),
                 border = BorderStroke(1.5.dp, pillColor),
                 shadowElevation = 0.dp
             ) {
@@ -2624,7 +2755,7 @@ fun GestureVideoPlayerScreen(
 
         // Double Tap Seek Feedback (Rewind - Left)
         AnimatedVisibility(
-            visible = showRewindIndicator,
+            visible = showRewindIndicator && !showSeekOverlay,
             enter = fadeIn() + scaleIn(),
             exit = fadeOut() + scaleOut(),
             modifier = Modifier
@@ -2633,7 +2764,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = Color.Black.copy(alpha = 0.75f),
+                color = Color.Black.copy(alpha = 0.56f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
                 shadowElevation = 0.dp
             ) {
@@ -2660,7 +2791,7 @@ fun GestureVideoPlayerScreen(
 
         // Double Tap Seek Feedback (Fast Forward - Right)
         AnimatedVisibility(
-            visible = showForwardIndicator,
+            visible = showForwardIndicator && !showSeekOverlay,
             enter = fadeIn() + scaleIn(),
             exit = fadeOut() + scaleOut(),
             modifier = Modifier
@@ -2669,7 +2800,7 @@ fun GestureVideoPlayerScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = Color.Black.copy(alpha = 0.75f),
+                color = Color.Black.copy(alpha = 0.56f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
                 shadowElevation = 0.dp
             ) {
@@ -2695,14 +2826,12 @@ fun GestureVideoPlayerScreen(
         }
 
         // Non-blocking MX Player-style banner while one-time subtitle font caching finishes in the background
-        if (!isInPip &&
-            pendingSubtitleTrackId >= 0 &&
-            fontCacheState == com.jk.mediaplayer.player.SubtitleFontCacheManager.State.CACHING
-        ) {
+        if (topFontCacheVisible) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = Color.Black.copy(alpha = 0.82f),
+                color = Color.Black.copy(alpha = 0.62f),
                 border = BorderStroke(1.dp, VideoIndigo.copy(alpha = 0.75f)),
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 56.dp)
@@ -2728,16 +2857,21 @@ fun GestureVideoPlayerScreen(
         }
 
         // Loading / Buffering Box — same shape and border as the gesture seek box so the player
-        // keeps one visual language while waiting. Hidden during a scrub, where the seek box owns
-        // the centre of the screen.
+        // keeps one visual language while waiting. Steps aside while Seek / Zoom / Resize owns
+        // the center slot, and re-appears automatically if still buffering after they dismiss.
         val isBuffering by controller.isBuffering.collectAsState()
         val bufferingPercent by controller.buffering.collectAsState()
         val encounteredError by controller.encounteredError.collectAsState()
 
-        if ((isBuffering || isResumingFromPause) && encounteredError == null && !showSeekOverlay) {
+        if ((isBuffering || isResumingFromPause) &&
+            encounteredError == null &&
+            !showSeekOverlay &&
+            !centerZoomVisible &&
+            !centerResizeVisible
+        ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color.Black.copy(alpha = 0.88f),
+                color = Color.Black.copy(alpha = 0.62f),
                 border = BorderStroke(1.5.dp, VideoIndigo),
                 shadowElevation = 0.dp,
                 modifier = Modifier
@@ -2910,6 +3044,18 @@ fun GestureVideoPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Transparent)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                val anyPressed = event.changes.any { it.pressed }
+                                isHudTouchActive = anyPressed
+                                if (anyPressed || event.changes.any { !it.pressed && it.previousPressed }) {
+                                    hudInteractionTick++
+                                }
+                            }
+                        }
+                    }
             ) {
                 // 1. Top Action Bar Area (Gradient scrim only at top, center stays bright)
                 if (!isLocked) {
@@ -3011,8 +3157,9 @@ fun GestureVideoPlayerScreen(
                             scheduleHideControls()
                         },
                         shape = RoundedCornerShape(24.dp),
-                        color = Color.Black.copy(alpha = 0.78f),
+                        color = Color.Black.copy(alpha = 0.62f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, VideoIndigo.copy(alpha = 0.65f)),
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
@@ -3188,6 +3335,8 @@ fun GestureVideoPlayerScreen(
                                         val dh = if (isPortrait) maxOf(screenW, screenH).toInt() else minOf(screenW, screenH).toInt()
                                         controller.setResizeMode(nextMode, dw, dh)
                                         controller.applyResizeMode()
+                                        dismissCenterTransientPills(keepResize = true)
+                                        dismissDoubleTapPills()
                                         showResizePill = true
                                         resizeHandler.removeCallbacks(resizeRunnable)
                                         resizeHandler.postDelayed(resizeRunnable, 1200)
@@ -3477,6 +3626,8 @@ fun GestureVideoPlayerScreen(
                                                 val dh = if (isPortrait) maxOf(screenW, screenH).toInt() else minOf(screenW, screenH).toInt()
                                                 controller.setResizeMode(nextMode, dw, dh)
                                                 controller.applyResizeMode()
+                                                dismissCenterTransientPills(keepResize = true)
+                                                dismissDoubleTapPills()
                                                 showResizePill = true
                                                 resizeHandler.removeCallbacks(resizeRunnable)
                                                 resizeHandler.postDelayed(resizeRunnable, 1200)
@@ -4348,9 +4499,9 @@ private fun TopPillHUD(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.Black.copy(alpha = 0.88f),
+        color = Color.Black.copy(alpha = 0.62f),
         border = BorderStroke(1.5.dp, accentColor),
-        shadowElevation = 10.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
     ) {
         Row(
