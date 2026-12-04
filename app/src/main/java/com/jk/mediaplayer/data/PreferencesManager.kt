@@ -522,10 +522,15 @@ class PreferencesManager(context: Context) {
         }
     }
 
-    fun getLikedRemoteTracks(): List<com.jk.mediaplayer.model.AudioItem> {
+    fun getLikedRemoteTracks(enabledAuthorities: Set<String>? = null): List<com.jk.mediaplayer.model.AudioItem> {
         val favIds = getFavorites()
         if (favIds.isEmpty()) return emptyList()
-        return getLikedRemoteTracksRaw().filter { favIds.contains(it.id.toString()) }
+        if (enabledAuthorities != null && enabledAuthorities.isEmpty()) return emptyList()
+        return getLikedRemoteTracksRaw().filter { track ->
+            favIds.contains(track.id.toString()) &&
+                (enabledAuthorities == null ||
+                    com.jk.mediaplayer.extensions.MusicExtensionManager.parseExtensionPath(track.path)?.first in enabledAuthorities)
+        }
     }
 
     fun isFavorite(trackId: Long): Boolean {
@@ -1280,6 +1285,8 @@ fun clearMetadataCache() {
             current.add(packageName)
         }
         prefs.edit().putStringSet("disabled_music_extensions", current).apply()
+        settingsVersion++
+        playlistVersion++
     }
 
     /**
@@ -1371,12 +1378,17 @@ fun clearMetadataCache() {
     }
 
     /** Reconstructs lightweight AudioItems for played extension tracks so Recently Played and Most Played can include online songs without storing expiring stream URLs. */
-    fun getHistoryRemoteTracks(): List<com.jk.mediaplayer.model.AudioItem> {
+    fun getHistoryRemoteTracks(enabledAuthorities: Set<String>? = null): List<com.jk.mediaplayer.model.AudioItem> {
+        if (enabledAuthorities != null && enabledAuthorities.isEmpty()) return emptyList()
         val history = getOnlineTasteHistory()
         if (history.isEmpty()) return emptyList()
         val favIds = getFavorites()
         val out = ArrayList<com.jk.mediaplayer.model.AudioItem>(history.size)
         for (e in history) {
+            if (enabledAuthorities != null) {
+                val authority = com.jk.mediaplayer.extensions.MusicExtensionManager.parseExtensionPath(e.path)?.first
+                if (authority !in enabledAuthorities) continue
+            }
             val id = com.jk.mediaplayer.extensions.MusicExtensionManager.syntheticIdForPath(e.path) ?: continue
             out.add(
                 com.jk.mediaplayer.model.AudioItem(

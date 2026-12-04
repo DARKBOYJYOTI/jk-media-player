@@ -284,13 +284,28 @@ fun MusicScreen(
     val foldersListState = rememberLazyListState()
 
     val prefsManager = remember { com.jk.mediaplayer.data.PreferencesManager(context) }
-    val isNetworkStreamIconEnabled = remember(com.jk.mediaplayer.data.PreferencesManager.settingsVersion) {
+    val settingsVersion = com.jk.mediaplayer.data.PreferencesManager.settingsVersion
+    val isNetworkStreamIconEnabled = remember(settingsVersion) {
         prefsManager.isNetworkStreamIconEnabled()
+    }
+    val enabledExtensionAuthorities = remember(settingsVersion) {
+        com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context)
+            .mapTo(HashSet()) { it.authority }
+    }
+    LaunchedEffect(enabledExtensionAuthorities) {
+        if (selectedAlbum?.isRemoteAlbum == true && selectedAlbum?.remoteAuthority !in enabledExtensionAuthorities) {
+            selectedAlbum = null
+        }
+        if (selectedMoodChip != null && selectedMoodChip?.authority !in enabledExtensionAuthorities) {
+            selectedMoodChip = null
+        }
     }
     val coroutineScope = rememberCoroutineScope()
     val playlistVersion = com.jk.mediaplayer.data.PreferencesManager.playlistVersion
     val favoriteIds = remember(tracks, playlistVersion) { prefsManager.getFavorites() }
-    val likedRemoteTracks = remember(playlistVersion) { prefsManager.getLikedRemoteTracks() }
+    val likedRemoteTracks = remember(playlistVersion, enabledExtensionAuthorities) {
+        prefsManager.getLikedRemoteTracks(enabledExtensionAuthorities)
+    }
     val likedTracks = remember(tracks, favoriteIds, likedRemoteTracks) {
         val localLiked = tracks.filter { favoriteIds.contains(it.id.toString()) }
         val localIds = localLiked.mapTo(HashSet()) { it.id }
@@ -409,13 +424,13 @@ fun MusicScreen(
     // Playlist, or Folder has every section ready on frame 1 and preserves homeListState's
     // exact scroll offset instead of clamping back to the top.
     var homeShelves by remember { mutableStateOf(HomeShelvesState()) }
-    LaunchedEffect(tracks, albums, artists, playlistVersion, refreshSeed) {
+    LaunchedEffect(tracks, albums, artists, playlistVersion, refreshSeed, enabledExtensionAuthorities) {
         withContext(Dispatchers.Default) {
             val favIds = prefsManager.getFavorites()
             val localLiked = tracks.filter { favIds.contains(it.id.toString()) }
             val localLikedIds = localLiked.mapTo(HashSet()) { it.id }
-            val likedRemote = prefsManager.getLikedRemoteTracks()
-            val historyRemote = prefsManager.getHistoryRemoteTracks()
+            val likedRemote = prefsManager.getLikedRemoteTracks(enabledExtensionAuthorities)
+            val historyRemote = prefsManager.getHistoryRemoteTracks(enabledExtensionAuthorities)
             val computedLiked = likedRemote.filter { it.id !in localLikedIds } + localLiked
             val trackMap = buildMap<Long, AudioItem> {
                 historyRemote.forEach { put(it.id, it) }
@@ -1445,8 +1460,9 @@ fun HomeSectionView(
 
     // Personalized Online Mix from enabled music extensions, blended dynamically into Quick Picks.
     val prefsManager = remember { PreferencesManager(context) }
+    val settingsVersion = PreferencesManager.settingsVersion
     val isOnline by com.jk.mediaplayer.util.rememberIsOnline()
-    val hasEnabledExtensions = remember(refreshSeed) {
+    val hasEnabledExtensions = remember(settingsVersion, refreshSeed) {
         com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context).isNotEmpty()
     }
     var onlineMixTracks by remember(hasEnabledExtensions) {
@@ -4573,13 +4589,22 @@ fun PlaylistsSectionView(
 ) {
     val context = LocalContext.current
     val prefsManager = remember { com.jk.mediaplayer.data.PreferencesManager(context) }
-    val isNetworkStreamIconEnabled = remember(com.jk.mediaplayer.data.PreferencesManager.settingsVersion) {
+    val settingsVersion = com.jk.mediaplayer.data.PreferencesManager.settingsVersion
+    val isNetworkStreamIconEnabled = remember(settingsVersion) {
         prefsManager.isNetworkStreamIconEnabled()
+    }
+    val enabledExtensionAuthorities = remember(settingsVersion) {
+        com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context)
+            .mapTo(HashSet()) { it.authority }
     }
     val playlistVersion = com.jk.mediaplayer.data.PreferencesManager.playlistVersion
     val favoriteIds = remember(tracks, playlistVersion) { prefsManager.getFavorites() }
-    val likedRemoteTracks = remember(playlistVersion) { prefsManager.getLikedRemoteTracks() }
-    val historyRemoteTracks = remember(playlistVersion) { prefsManager.getHistoryRemoteTracks() }
+    val likedRemoteTracks = remember(playlistVersion, enabledExtensionAuthorities) {
+        prefsManager.getLikedRemoteTracks(enabledExtensionAuthorities)
+    }
+    val historyRemoteTracks = remember(playlistVersion, enabledExtensionAuthorities) {
+        prefsManager.getHistoryRemoteTracks(enabledExtensionAuthorities)
+    }
     val likedTracks = remember(tracks, favoriteIds, likedRemoteTracks) {
         val localLiked = tracks.filter { favoriteIds.contains(it.id.toString()) }
         val localIds = localLiked.mapTo(HashSet()) { it.id }

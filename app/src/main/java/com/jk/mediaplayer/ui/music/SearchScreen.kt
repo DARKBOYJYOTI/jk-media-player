@@ -194,7 +194,8 @@ fun SearchScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val isOnline by com.jk.mediaplayer.util.rememberIsOnline()
     val searchPrefs = remember(context) { com.jk.mediaplayer.data.PreferencesManager(context) }
-    val enabledExtensions = remember(context) {
+    val settingsVersion = com.jk.mediaplayer.data.PreferencesManager.settingsVersion
+    val enabledExtensions = remember(context, settingsVersion) {
         com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context)
     }
     var isSearchingExtensions by remember { mutableStateOf(false) }
