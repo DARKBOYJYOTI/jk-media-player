@@ -228,30 +228,29 @@ fun SettingsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 22.dp),
+                                .padding(horizontal = 18.dp, vertical = 18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Image(
                                 painter = painterResource(R.drawable.ic_launcher_media_round),
                                 contentDescription = "JK Media Player",
                                 modifier = Modifier
-                                    .size(64.dp)
+                                    .size(60.dp)
                                     .clip(CircleShape)
                             )
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "(v${com.jk.mediaplayer.BuildConfig.VERSION_NAME})",
+                                fontSize = 11.sp,
+                                color = textSecondary
+                            )
                             Text(
                                 "JK Media Player",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = textPrimary
                             )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                "Version ${com.jk.mediaplayer.BuildConfig.VERSION_NAME}",
-                                fontSize = 11.sp,
-                                color = textSecondary
-                            )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(4.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Made with", fontSize = 13.sp, color = textSecondary)
                                 Spacer(Modifier.width(5.dp))
@@ -269,7 +268,7 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    "by Jyoti Karmakar",
+                                    "by DARKBOYJYOTI",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = textSecondary

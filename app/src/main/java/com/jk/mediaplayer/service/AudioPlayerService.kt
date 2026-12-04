@@ -728,7 +728,7 @@ class AudioPlayerService : Service() {
             }
             consecutiveAutoSkipCount = 0
             if (nextLocalIndex == -1) {
-                com.jk.mediaplayer.ui.common.AppToast.show("No internet — no offline tracks available right now")
+                com.jk.mediaplayer.ui.common.AppToast.show("No internet — no offline track available in queue")
                 return false
             }
             com.jk.mediaplayer.ui.common.AppToast.show(toastMessage)

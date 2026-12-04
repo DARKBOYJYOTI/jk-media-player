@@ -168,6 +168,7 @@ fun VideoSettingsScreen(
                 }
             }
         ) { innerPadding ->
+            val mainSettingsScrollState = rememberScrollState()
             androidx.compose.animation.AnimatedContent(
                 targetState = settingsCategory,
                 transitionSpec = {
@@ -188,7 +189,7 @@ fun VideoSettingsScreen(
                     initialTab = aboutTab
                 )
             } else {
-                val pageScrollState = rememberScrollState()
+                val pageScrollState = if (activeCategory == null) mainSettingsScrollState else rememberScrollState()
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -208,30 +209,29 @@ fun VideoSettingsScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 22.dp),
+                                        .padding(horizontal = 18.dp, vertical = 18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Image(
                                         painter = painterResource(R.drawable.ic_launcher_media_round),
                                         contentDescription = "JK Media Player",
                                         modifier = Modifier
-                                            .size(64.dp)
+                                            .size(60.dp)
                                             .clip(CircleShape)
                                     )
-                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        "(v${com.jk.mediaplayer.BuildConfig.VERSION_NAME})",
+                                        fontSize = 11.sp,
+                                        color = textSecondary
+                                    )
                                     Text(
                                         "JK Media Player",
                                         fontSize = 20.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = textPrimary
                                     )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        "Version ${com.jk.mediaplayer.BuildConfig.VERSION_NAME}",
-                                        fontSize = 11.sp,
-                                        color = textSecondary
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text("Made with", fontSize = 13.sp, color = textSecondary)
                                         Spacer(modifier = Modifier.width(5.dp))
@@ -249,7 +249,7 @@ fun VideoSettingsScreen(
                                         )
                                         Spacer(modifier = Modifier.width(5.dp))
                                         Text(
-                                            "by Jyoti Karmakar",
+                                            "by DARKBOYJYOTI",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = textSecondary
