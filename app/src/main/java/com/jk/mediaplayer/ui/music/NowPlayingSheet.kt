@@ -820,7 +820,8 @@ fun NowPlayingSheet(
                         isLoading = isLoadingLyrics,
                         playbackTime = playbackTime,
                         onSeekTo = onSeekTo,
-                        isDark = isDark
+                        isDark = isDark,
+                        seekEnabled = !isPartyGuest
                     )
                 }
             } else {
@@ -2494,7 +2495,8 @@ private fun KaraokeLyricsView(
     isLoading: Boolean,
     playbackTime: () -> Long,
     onSeekTo: (Long) -> Unit,
-    isDark: Boolean = true
+    isDark: Boolean = true,
+    seekEnabled: Boolean = true
 ) {
     val activeColor = if (isDark) Color.White else Color(0xFF111216)
     val inactiveColor = if (isDark) Color.White.copy(alpha = 0.38f) else Color(0xFF111216).copy(alpha = 0.38f)
@@ -2547,7 +2549,7 @@ private fun KaraokeLyricsView(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { onSeekTo(line.timeMs) }
+                    .then(if (seekEnabled) Modifier.clickable { onSeekTo(line.timeMs) } else Modifier)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {

@@ -1126,6 +1126,18 @@ fun clearMetadataCache() {
     // Track play tracking for "Recently Played" and "Most Played"
     fun recordTrackPlayed(trackId: Long) {
         if (trackId <= 0L) return
+        recordTrackPlayedInternal(trackId)
+    }
+
+    /** Records an extension online track play in Recently Played and Most Played using its deterministic negative ID. */
+    fun recordRemoteTrackPlayed(track: com.jk.mediaplayer.model.AudioItem) {
+        if (!com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(track.path)) return
+        val id = com.jk.mediaplayer.extensions.MusicExtensionManager.syntheticIdForPath(track.path) ?: return
+        if (id == 0L) return
+        recordTrackPlayedInternal(id)
+    }
+
+    private fun recordTrackPlayedInternal(trackId: Long) {
         val now = System.currentTimeMillis()
         val playCount = prefs.getInt("track_play_count_$trackId", 0) + 1
 
@@ -1306,8 +1318,18 @@ fun clearMetadataCache() {
                 lastPlayedAt = now
             )
         )
+        val capped = if (list.size <= 100) {
+            list
+        } else {
+            val keepPaths = HashSet<String>(100)
+            list.take(60).forEach { keepPaths.add(it.path) }
+            list.sortedByDescending { it.plays }.forEach { e ->
+                if (keepPaths.size < 100) keepPaths.add(e.path)
+            }
+            list.filter { it.path in keepPaths }.take(100)
+        }
         val arr = org.json.JSONArray()
-        list.take(80).forEach { e ->
+        capped.forEach { e ->
             arr.put(
                 org.json.JSONObject()
                     .put("p", e.path).put("t", e.title).put("a", e.artist).put("al", e.album)
@@ -1346,6 +1368,35 @@ fun clearMetadataCache() {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /** Reconstructs lightweight AudioItems for played extension tracks so Recently Played and Most Played can include online songs without storing expiring stream URLs. */
+    fun getHistoryRemoteTracks(): List<com.jk.mediaplayer.model.AudioItem> {
+        val history = getOnlineTasteHistory()
+        if (history.isEmpty()) return emptyList()
+        val favIds = getFavorites()
+        val out = ArrayList<com.jk.mediaplayer.model.AudioItem>(history.size)
+        for (e in history) {
+            val id = com.jk.mediaplayer.extensions.MusicExtensionManager.syntheticIdForPath(e.path) ?: continue
+            out.add(
+                com.jk.mediaplayer.model.AudioItem(
+                    id = id,
+                    title = e.title.ifBlank { "Unknown Track" },
+                    artist = e.artist.ifBlank { "Unknown Artist" },
+                    album = e.album.ifBlank { "Online" },
+                    duration = e.durationMs.coerceAtLeast(0L),
+                    path = e.path,
+                    uri = android.net.Uri.parse(e.path),
+                    albumArtUri = null,
+                    onlineArtUrl = e.artUrl.takeIf { it.isNotBlank() },
+                    folderName = e.folderName.ifBlank { "Online" },
+                    folderPath = "",
+                    formatBadge = e.formatBadge.ifBlank { "Online" },
+                    isFavorite = favIds.contains(id.toString())
+                )
+            )
+        }
+        return out
     }
 
     fun getRecentExtensionTrackIds(): List<String> {

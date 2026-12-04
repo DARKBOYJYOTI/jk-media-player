@@ -582,6 +582,7 @@ class AudioPlayerService : Service() {
         if (tracks.isEmpty()) return
         consecutiveAutoSkipCount = 0
         allowAutoSkipOnLoadFailure = tracks.size > 1 && source != "Search"
+        allowExtensionRadio = source.equals("Search", ignoreCase = true) || source.equals("Quick Picks", ignoreCase = true)
         extensionRelatedJob?.cancel()
         fetchedRelatedSeeds.clear()
         _playlist.value = tracks
@@ -667,6 +668,7 @@ class AudioPlayerService : Service() {
     private var extensionResolveJob: kotlinx.coroutines.Job? = null
     private var extensionRelatedJob: kotlinx.coroutines.Job? = null
     private val fetchedRelatedSeeds = HashSet<String>()
+    private var allowExtensionRadio: Boolean = false
 
     /**
      * Vendor-neutral radio/Up Next auto-queue for extension tracks: when a single extension track
@@ -674,6 +676,7 @@ class AudioPlayerService : Service() {
      * for related tracks and appends unique items without interrupting current playback.
      */
     private fun maybePopulateExtensionRadioQueue(seedTrack: AudioItem) {
+        if (!allowExtensionRadio) return
         if (!com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(seedTrack.path)) return
         val currentList = _playlist.value
         val shouldFetch = currentList.size <= 1 || currentIndex >= currentList.lastIndex - 1
@@ -864,6 +867,7 @@ class AudioPlayerService : Service() {
                         ?.let { remoteId ->
                             prefsManager.recordExtensionTrackPlayed(remoteId)
                             prefsManager.recordOnlinePlay(updatedTrack)
+                            prefsManager.recordRemoteTrackPlayed(updatedTrack)
                         }
                     maybePopulateExtensionRadioQueue(updatedTrack)
                 }

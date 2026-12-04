@@ -94,6 +94,15 @@ object MusicExtensionManager {
         return authority to remoteId
     }
 
+    fun syntheticIdFor(authority: String, remoteTrackId: String): Long {
+        return -kotlin.math.abs("$authority:$remoteTrackId".hashCode().toLong()).coerceAtLeast(1L)
+    }
+
+    fun syntheticIdForPath(path: String): Long? {
+        val (authority, remoteId) = parseExtensionPath(path) ?: return null
+        return syntheticIdFor(authority, remoteId)
+    }
+
     fun discoverExtensions(context: Context): List<InstalledExtension> {
         val pm = context.packageManager
         val prefs = PreferencesManager(context)
@@ -583,7 +592,7 @@ object MusicExtensionManager {
                 val artworkUrl = obj.optString("artworkUrl").trim().takeIf { isSafeStreamUrl(it) }
                 val extPath = buildExtensionPath(ext.authority, remoteId)
                 // Negative deterministic ID so extension items never collide with local MediaStore IDs.
-                val syntheticId = -kotlin.math.abs("${ext.authority}:$remoteId".hashCode().toLong()).coerceAtLeast(1L)
+                val syntheticId = syntheticIdFor(ext.authority, remoteId)
 
                 list.add(
                     AudioItem(

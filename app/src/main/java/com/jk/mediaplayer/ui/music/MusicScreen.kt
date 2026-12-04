@@ -386,9 +386,15 @@ fun MusicScreen(
             val favIds = prefsManager.getFavorites()
             val localLiked = tracks.filter { favIds.contains(it.id.toString()) }
             val localLikedIds = localLiked.mapTo(HashSet()) { it.id }
-            val computedLiked = prefsManager.getLikedRemoteTracks().filter { it.id !in localLikedIds } + localLiked
-            val trackMap = tracks.associateBy { it.id }
-            val allTrackIds = tracks.map { it.id }
+            val likedRemote = prefsManager.getLikedRemoteTracks()
+            val historyRemote = prefsManager.getHistoryRemoteTracks()
+            val computedLiked = likedRemote.filter { it.id !in localLikedIds } + localLiked
+            val trackMap = buildMap<Long, AudioItem> {
+                historyRemote.forEach { put(it.id, it) }
+                likedRemote.forEach { put(it.id, it) }
+                tracks.forEach { put(it.id, it) }
+            }
+            val allTrackIds = trackMap.keys
             val recentlyPlayedIds = prefsManager.getRecentlyPlayedTrackIds()
             val computedRecentlyPlayed = recentlyPlayedIds.mapNotNull { trackMap[it] }
             val mostPlayedIds = prefsManager.getMostPlayedTrackIds(allTrackIds)
@@ -636,10 +642,11 @@ fun MusicScreen(
             ) {
                 if (selectedFolder != null || selectedArtist != null || selectedAlbum != null || selectedPlaylist != null) {
                     val detailTitle = selectedPlaylist?.first ?: selectedFolder?.name ?: selectedArtist?.name ?: selectedAlbum?.name ?: "Music"
-                    val detailCount = if (selectedPlaylist?.first.equals("Liked Music", ignoreCase = true)) {
-                        likedTracks.size
-                    } else {
-                        selectedPlaylist?.second?.size ?: selectedFolder?.tracks?.size ?: selectedArtist?.tracks?.size ?: selectedAlbum?.tracks?.size ?: 0
+                    val detailCount = when {
+                        selectedPlaylist?.first.equals("Liked Music", ignoreCase = true) -> likedTracks.size
+                        selectedPlaylist?.first.equals("Recently Played", ignoreCase = true) -> homeShelves.recentlyPlayedTracks.size
+                        selectedPlaylist?.first.equals("Most Played", ignoreCase = true) -> homeShelves.mostPlayedTracks.size
+                        else -> selectedPlaylist?.second?.size ?: selectedFolder?.tracks?.size ?: selectedArtist?.tracks?.size ?: selectedAlbum?.tracks?.size ?: 0
                     }
                     IconButton(
                         onClick = {
@@ -863,7 +870,7 @@ fun MusicScreen(
                         val activePl = selectedPlaylist ?: lastPlaylist
                         if (activePl != null) {
                         val currentSelectedName = activePl.first
-                        val currentSelectedTracks = remember(activePl, tracks, likedTracks) {
+                        val currentSelectedTracks = remember(activePl, tracks, likedTracks, homeShelves) {
                             if (currentSelectedName.equals("Ringtones", ignoreCase = true)) {
                                 val customPl = prefsManager.getCustomPlaylists().firstOrNull { it.name.equals("Ringtones", ignoreCase = true) }
                                 val ids: List<Long> = customPl?.trackIds ?: emptyList()
@@ -874,6 +881,10 @@ fun MusicScreen(
                                 }
                             } else if (currentSelectedName.equals("Liked Music", ignoreCase = true)) {
                                 likedTracks
+                            } else if (currentSelectedName.equals("Recently Played", ignoreCase = true)) {
+                                homeShelves.recentlyPlayedTracks
+                            } else if (currentSelectedName.equals("Most Played", ignoreCase = true)) {
+                                homeShelves.mostPlayedTracks
                             } else {
                                 activePl.second
                             }
@@ -4110,17 +4121,24 @@ fun PlaylistsSectionView(
     val playlistVersion = com.jk.mediaplayer.data.PreferencesManager.playlistVersion
     val favoriteIds = remember(tracks, playlistVersion) { prefsManager.getFavorites() }
     val likedRemoteTracks = remember(playlistVersion) { prefsManager.getLikedRemoteTracks() }
+    val historyRemoteTracks = remember(playlistVersion) { prefsManager.getHistoryRemoteTracks() }
     val likedTracks = remember(tracks, favoriteIds, likedRemoteTracks) {
         val localLiked = tracks.filter { favoriteIds.contains(it.id.toString()) }
         val localIds = localLiked.mapTo(HashSet()) { it.id }
         likedRemoteTracks.filter { it.id !in localIds } + localLiked
     }
-    val trackMap = remember(tracks) { tracks.associateBy { it.id } }
+    val trackMap = remember(tracks, likedRemoteTracks, historyRemoteTracks) {
+        buildMap<Long, AudioItem> {
+            historyRemoteTracks.forEach { put(it.id, it) }
+            likedRemoteTracks.forEach { put(it.id, it) }
+            tracks.forEach { put(it.id, it) }
+        }
+    }
     val recentlyPlayedIds = remember(playlistVersion) { prefsManager.getRecentlyPlayedTrackIds() }
     val recentlyPlayedTracks = remember(trackMap, recentlyPlayedIds) {
         recentlyPlayedIds.mapNotNull { trackMap[it] }
     }
-    val mostPlayedIds = remember(tracks, playlistVersion) { prefsManager.getMostPlayedTrackIds(tracks.map { it.id }) }
+    val mostPlayedIds = remember(trackMap, playlistVersion) { prefsManager.getMostPlayedTrackIds(trackMap.keys) }
     val mostPlayedTracks = remember(trackMap, mostPlayedIds) {
         mostPlayedIds.mapNotNull { trackMap[it] }
     }
