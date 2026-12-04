@@ -641,27 +641,89 @@ class AudioPlayerService : Service() {
     }
 
     fun playStream(url: String, username: String? = null, password: String? = null) {
-        val streamUri = Uri.parse(url)
+        val trimmedUrl = url.trim()
+        val streamUri = Uri.parse(trimmedUrl)
         val host = streamUri.host ?: "Online Stream"
-        val title = streamUri.lastPathSegment?.substringBeforeLast('.') ?: host
+        val rawTitle = streamUri.lastPathSegment?.substringBeforeLast('.') ?: host
+        val isYouTube = com.jk.mediaplayer.extensions.MusicExtensionManager.isYouTubeUrl(trimmedUrl)
         val streamItem = AudioItem(
             id = System.currentTimeMillis(),
-            title = if (title.isNotBlank()) title else "Live Audio Stream",
+            title = if (isYouTube) "Loading YouTube Audio..." else if (rawTitle.isNotBlank()) rawTitle else "Live Audio Stream",
             artist = host,
             album = "Network Stream",
             duration = 0L,
-            path = url,
+            path = trimmedUrl,
             uri = streamUri,
             folderName = "Network Streams"
         )
         _playlist.value = listOf(streamItem)
         currentIndex = 0
         _currentTrack.value = streamItem
+        _playbackError.value = null
         lastPlayStartTime = System.currentTimeMillis()
         resumeOnFocusGain = false
+        extensionResolveJob?.cancel()
+        extensionResolveJob = null
         playerController?.resetProgress()
         requestAudioFocus()
-        playerController?.playMedia(url, streamUri, 0L, username, password)
+
+        if (isYouTube && com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(this).isNotEmpty()) {
+            playerController?.stop()
+            clearLoadingSpinner()
+            if (!com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this)) {
+                com.jk.mediaplayer.ui.common.AppToast.show("No internet — cannot play online link")
+                updatePlaybackState(isPlaying = false, buffering = false)
+                showNotification(streamItem, isPlaying = false, artBitmap = currentArtBitmap)
+                return
+            }
+            requestLoadingSpinner(delayMs = 400L)
+            updatePlaybackState(isPlaying = false, customPosition = 0L, buffering = false)
+            updateTrackMetadataAndNotification(streamItem, isPlaying = false)
+            extensionResolveJob = scope.launch(Dispatchers.IO) {
+                val resolved = com.jk.mediaplayer.extensions.MusicExtensionManager.resolveYouTubeAudioUrl(
+                    this@AudioPlayerService,
+                    trimmedUrl
+                )
+                withContext(Dispatchers.Main) {
+                    if (_currentTrack.value?.id != streamItem.id) return@withContext
+                    clearLoadingSpinner()
+                    if (resolved == null) {
+                        val failedItem = streamItem.copy(title = "Could not load online stream")
+                        _currentTrack.value = failedItem
+                        _playlist.value = listOf(failedItem)
+                        _playbackError.value = "Could not play this link — webpage or unsupported stream."
+                        com.jk.mediaplayer.ui.common.AppToast.show("Could not resolve audio from this link")
+                        updatePlaybackState(isPlaying = false, buffering = false)
+                        showNotification(failedItem, isPlaying = false, artBitmap = currentArtBitmap)
+                        return@withContext
+                    }
+                    val updatedItem = streamItem.copy(
+                        title = resolved.title ?: streamItem.title.takeUnless { it == "Loading YouTube Audio..." } ?: "YouTube Audio",
+                        artist = resolved.artist ?: streamItem.artist,
+                        duration = if (resolved.durationMs > 0L) resolved.durationMs else streamItem.duration,
+                        onlineArtUrl = resolved.artworkUrl ?: streamItem.onlineArtUrl
+                    )
+                    _currentTrack.value = updatedItem
+                    _playlist.value = listOf(updatedItem)
+                    val headers = buildMap {
+                        resolved.userAgent?.let { put("User-Agent", it) }
+                    }
+                    updateTrackMetadataAndNotification(updatedItem, isPlaying = true)
+                    playerController?.playMedia(
+                        resolved.streamUrl,
+                        Uri.parse(resolved.streamUrl),
+                        0L,
+                        null,
+                        null,
+                        headers,
+                        audioOnly = true
+                    )
+                }
+            }
+            return
+        }
+
+        playerController?.playMedia(trimmedUrl, streamUri, 0L, username, password, audioOnly = true)
         updateTrackMetadataAndNotification(streamItem, isPlaying = true)
     }
 

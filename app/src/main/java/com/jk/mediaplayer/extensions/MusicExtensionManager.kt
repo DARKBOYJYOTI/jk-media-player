@@ -86,8 +86,22 @@ object MusicExtensionManager {
         val fallbackUrl: String?,
         val userAgent: String?,
         val durationMs: Long,
-        val artworkUrl: String?
+        val artworkUrl: String?,
+        val title: String? = null,
+        val artist: String? = null
     )
+
+    fun isYouTubeUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = try {
+            Uri.parse(url.trim()).host?.lowercase() ?: return false
+        } catch (_: Exception) {
+            return false
+        }
+        return host == "youtu.be" ||
+            host == "youtube.com" ||
+            host.endsWith(".youtube.com")
+    }
 
     fun isExtensionPath(path: String?): Boolean {
         return path != null && path.startsWith("$SCHEME_EXTENSION://")
@@ -335,12 +349,48 @@ object MusicExtensionManager {
                     fallbackUrl = fallbackUrl,
                     userAgent = userAgent,
                     durationMs = durationMs,
-                    artworkUrl = artworkUrl
+                    artworkUrl = artworkUrl,
+                    title = res.getString("title")?.trim()?.takeIf { it.isNotBlank() },
+                    artist = res.getString("artist")?.trim()?.takeIf { it.isNotBlank() }
                 )
             } catch (_: Exception) {
                 null
             }
         }
+    }
+
+    suspend fun resolveYouTubeAudioUrl(context: Context, url: String): ResolvedStream? = withContext(Dispatchers.IO) {
+        val enabled = getEnabledExtensions(context)
+        if (enabled.isEmpty()) return@withContext null
+        for (ext in enabled) {
+            val resolved = withTimeoutOrNull(18_000L) {
+                try {
+                    val uri = Uri.parse("content://${ext.authority}")
+                    val res = context.contentResolver.call(uri, METHOD_RESOLVE, url.trim(), null) ?: return@withTimeoutOrNull null
+                    val streamUrl = res.getString("stream_url")?.trim().orEmpty()
+                    if (!isSafeStreamUrl(streamUrl)) return@withTimeoutOrNull null
+                    val fallbackUrl = res.getString("fallback_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
+                    val userAgent = res.getString("user_agent")?.trim()?.takeIf { it.isNotBlank() }
+                    val durationMs = res.getLong("duration_ms", 0L).coerceAtLeast(0L)
+                    val artworkUrl = res.getString("artwork_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
+                    val title = res.getString("title")?.trim()?.takeIf { it.isNotBlank() }
+                    val artist = res.getString("artist")?.trim()?.takeIf { it.isNotBlank() }
+                    ResolvedStream(
+                        streamUrl = streamUrl,
+                        fallbackUrl = fallbackUrl,
+                        userAgent = userAgent,
+                        durationMs = durationMs,
+                        artworkUrl = artworkUrl,
+                        title = title,
+                        artist = artist
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (resolved != null) return@withContext resolved
+        }
+        null
     }
 
     /**

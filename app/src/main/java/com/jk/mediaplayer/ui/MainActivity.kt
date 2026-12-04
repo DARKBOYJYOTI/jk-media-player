@@ -146,6 +146,11 @@ class MainActivity : ComponentActivity() {
                 audioService?.playTrackList(list, index, source)
                 pendingPlayTrack = null
             }
+            pendingStreamUrl?.let { url ->
+                pendingStreamUrl = null
+                shouldExpandNowPlaying = true
+                audioService?.playStream(url)
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -402,22 +407,38 @@ class MainActivity : ComponentActivity() {
             intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra("android.intent.extra.TEXT")
         } else null
 
-        val isNetwork = { s: String ->
-            val lower = s.trim().lowercase()
-            lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("rtsp://") || lower.startsWith("rtmp://") || lower.startsWith("mms://") || lower.startsWith("ftp://") || lower.startsWith("udp://")
+        val extractSharedUrl = { raw: String? ->
+            val trimmed = raw?.trim().orEmpty()
+            var found: String? = null
+            if (trimmed.isNotEmpty()) {
+                val lower = trimmed.lowercase()
+                for (prefix in listOf("https://", "http://", "rtsp://", "rtmp://", "mms://", "ftp://", "udp://")) {
+                    val idx = lower.indexOf(prefix)
+                    if (idx >= 0) {
+                        val candidate = trimmed.substring(idx)
+                        val endIdx = candidate.indexOfAny(charArrayOf(' ', '\n', '\r', '\t'))
+                        val url = (if (endIdx > 0) candidate.substring(0, endIdx) else candidate)
+                            .trim().trimEnd('.', ',', ';', ')', ']', '}')
+                        if (url.length > prefix.length) {
+                            found = url
+                            break
+                        }
+                    }
+                }
+            }
+            found
         }
 
-        val networkUrl = if (!sharedText.isNullOrBlank() && isNetwork(sharedText)) {
-            sharedText.trim()
-        } else if (intent.data?.scheme in listOf("http", "https", "rtsp", "rtmp", "mms", "ftp", "udp")) {
-            intent.data.toString()
-        } else null
+        val networkUrl = extractSharedUrl(sharedText)
+            ?: if (intent.data?.scheme in listOf("http", "https", "rtsp", "rtmp", "mms", "ftp", "udp")) {
+                intent.data.toString()
+            } else null
 
         if (networkUrl != null) {
+            shouldExpandNowPlaying = true
             val srv = audioService
             if (srv != null) {
                 srv.playStream(networkUrl)
-                shouldExpandNowPlaying = true
             } else {
                 pendingStreamUrl = networkUrl
             }
