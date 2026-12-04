@@ -704,9 +704,10 @@ class AudioPlayerService : Service() {
 
     /**
      * Automatically advances to the next track in the queue when an online track fails to load
-     * or the device is offline. Guards against infinite loops when no playable tracks exist.
+     * or the device is offline. Uses an iterative O(N) scan when offline so large online queues
+     * (1000+ tracks) never recurse or freeze, and caps consecutive online load failures.
      */
-    private fun tryAutoSkipUnplayableTrack(toastMessage: String): Boolean {
+    private fun tryAutoSkipUnplayableTrack(toastMessage: String, offlineSkip: Boolean = false): Boolean {
         val tracks = _playlist.value
         if (!allowAutoSkipOnLoadFailure || tracks.size <= 1) {
             consecutiveAutoSkipCount = 0
@@ -716,7 +717,27 @@ class AudioPlayerService : Service() {
             )
             return false
         }
-        if (consecutiveAutoSkipCount >= tracks.size - 1) {
+        if (offlineSkip) {
+            var nextLocalIndex = -1
+            for (offset in 1 until tracks.size) {
+                val idx = (currentIndex + offset) % tracks.size
+                if (!com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(tracks[idx].path)) {
+                    nextLocalIndex = idx
+                    break
+                }
+            }
+            consecutiveAutoSkipCount = 0
+            if (nextLocalIndex == -1) {
+                com.jk.mediaplayer.ui.common.AppToast.show("No internet — no offline tracks available right now")
+                return false
+            }
+            com.jk.mediaplayer.ui.common.AppToast.show(toastMessage)
+            currentIndex = nextLocalIndex
+            playCurrent()
+            return true
+        }
+        val maxConsecutiveSkips = (tracks.size - 1).coerceAtMost(20)
+        if (consecutiveAutoSkipCount >= maxConsecutiveSkips) {
             consecutiveAutoSkipCount = 0
             com.jk.mediaplayer.ui.common.AppToast.show("No playable tracks available right now")
             return false
@@ -772,7 +793,7 @@ class AudioPlayerService : Service() {
             playerController?.stop()
             clearLoadingSpinner()
             if (!com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this)) {
-                if (tryAutoSkipUnplayableTrack("No internet — skipped online track")) {
+                if (tryAutoSkipUnplayableTrack("No internet — skipped online track", offlineSkip = true)) {
                     return
                 }
                 updatePlaybackState(isPlaying = false, buffering = false)
