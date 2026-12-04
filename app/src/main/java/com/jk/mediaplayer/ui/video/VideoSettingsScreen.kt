@@ -260,6 +260,16 @@ fun VideoSettingsScreen(
                                             color = textSecondary
                                         )
                                     }
+                                    val settingsAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
+                                    val appUpdate = settingsAppUpdate
+                                    if (appUpdate != null) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        com.jk.mediaplayer.ui.common.SettingsCardUpdateNotice(
+                                            label = "App update available",
+                                            downloadUrl = appUpdate.downloadUrl,
+                                            isDark = isDark
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(24.dp))

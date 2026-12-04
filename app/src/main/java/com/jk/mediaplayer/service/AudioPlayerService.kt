@@ -386,15 +386,29 @@ class AudioPlayerService : Service() {
     /**
      * Rebuilds the last queue from disk when the process was killed. Nothing starts playing: the
      * mini player simply reappears on the previous track, paused, until the user hits play.
+     * Online extension tracks (`jkext://`) are restored whenever their owning extension is enabled.
      */
     private fun restoreLastSession() {
         scope.launch(Dispatchers.IO) {
             if (_currentTrack.value != null) return@launch
             val session = prefsManager.getPlaybackSession() ?: return@launch
             val library = MediaScanner.cachedMusic ?: MediaScanner.scanMusic(this@AudioPlayerService)
-            val byId = library.associateBy { it.id }
-            val track = byId[session.trackId] ?: return@launch
+            val enabledAuthorities = com.jk.mediaplayer.extensions.MusicExtensionManager
+                .getEnabledExtensions(this@AudioPlayerService)
+                .mapTo(HashSet()) { it.authority }
+            val byId = HashMap<Long, AudioItem>(library.size + session.remoteTracks.size)
+            for (item in library) {
+                byId[item.id] = item
+            }
+            for ((id, remote) in session.remoteTracks) {
+                val authority = com.jk.mediaplayer.extensions.MusicExtensionManager
+                    .parseExtensionPath(remote.path)?.first
+                if (authority != null && authority in enabledAuthorities) {
+                    byId[id] = remote
+                }
+            }
             val restoredQueue = session.playlistIds.mapNotNull { byId[it] }
+            val track = byId[session.trackId] ?: restoredQueue.firstOrNull() ?: return@launch
             val queue = if (restoredQueue.any { it.id == track.id }) restoredQueue else listOf(track)
             withContext(Dispatchers.Main) {
                 if (_currentTrack.value != null) return@withContext
@@ -406,6 +420,23 @@ class AudioPlayerService : Service() {
                 showNotification(track, false)
             }
         }
+    }
+
+    private fun persistCurrentPlaybackSession() {
+        val track = _currentTrack.value ?: return
+        if (track.isExternalPlayback || track.folderName == "Network Streams") return
+        val tracks = _playlist.value
+        if (tracks.isEmpty()) return
+        val remoteTracks = tracks.filter {
+            com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(it.path)
+        }
+        prefsManager.savePlaybackSession(
+            trackId = track.id,
+            playlistIds = tracks.map { it.id },
+            index = currentIndex,
+            source = _playbackSource.value,
+            remoteTracks = remoteTracks
+        )
     }
 
     private fun setupMediaSession() {
@@ -760,6 +791,7 @@ class AudioPlayerService : Service() {
                 val toAppend = related.filter { existingPaths.add(it.path) }
                 if (toAppend.isNotEmpty()) {
                     _playlist.value = liveList + toAppend
+                    persistCurrentPlaybackSession()
                 }
             }
         }
@@ -840,8 +872,8 @@ class AudioPlayerService : Service() {
             consecutiveAutoSkipCount = 0
             clearLoadingSpinner()
             prefsManager.recordTrackPlayed(track.id)
-            prefsManager.savePlaybackSession(track.id, tracks.map { it.id }, currentIndex, _playbackSource.value)
         }
+        persistCurrentPlaybackSession()
         // This explicit track start supersedes any pending focus-gain resume from old media.
         resumeOnFocusGain = false
         // Clear the previous track's position so the UI never shows a stale time/progress

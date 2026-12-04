@@ -132,10 +132,8 @@ class VideoActivity : ComponentActivity() {
             var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
 
             LaunchedEffect(showOnboarding, hasStoragePermission) {
-                if (!showOnboarding && hasStoragePermission && prefsManager.shouldCheckForUpdateDaily()) {
-                    availableUpdate = AppUpdateChecker.checkForUpdateIfNeeded(
-                        onCheckCompleted = { prefsManager.markUpdateCheckedNow() }
-                    )
+                if (!showOnboarding && hasStoragePermission) {
+                    availableUpdate = AppUpdateChecker.checkAppUpdateWithBanner(prefsManager)
                 }
             }
 

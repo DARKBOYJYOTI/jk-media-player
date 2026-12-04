@@ -1202,30 +1202,86 @@ fun clearMetadataCache() {
 
     /**
      * Last playback session, so the mini player can come back after the app is closed.
-     * Only identifiers are stored; the tracks themselves are rebuilt from the media library.
+     * Local tracks are rebuilt from MediaStore by ID; remote extension tracks (`jkext://`)
+     * store their lightweight metadata alongside so online queues restore cleanly too.
      */
-    fun savePlaybackSession(trackId: Long?, playlistIds: List<Long>, index: Int, source: String) {
+    fun savePlaybackSession(
+        trackId: Long?,
+        playlistIds: List<Long>,
+        index: Int,
+        source: String,
+        remoteTracks: List<com.jk.mediaplayer.model.AudioItem> = emptyList()
+    ) {
         if (trackId == null) return
+        val remoteJson = if (remoteTracks.isEmpty()) {
+            ""
+        } else {
+            val arr = org.json.JSONArray()
+            remoteTracks.take(200).forEach { t ->
+                arr.put(
+                    org.json.JSONObject()
+                        .put("id", t.id)
+                        .put("t", t.title)
+                        .put("a", t.artist)
+                        .put("al", t.album)
+                        .put("d", t.duration)
+                        .put("p", t.path)
+                        .put("art", t.onlineArtUrl ?: "")
+                        .put("fn", t.folderName)
+                        .put("b", t.formatBadge)
+                )
+            }
+            arr.toString()
+        }
         prefs.edit()
             .putLong("playback_track_id", trackId)
             .putString("playback_playlist_ids", playlistIds.joinToString(","))
             .putInt("playback_index", index)
             .putString("playback_source", source)
+            .putString("playback_remote_tracks_json", remoteJson)
             .apply()
     }
 
     fun getPlaybackSession(): PlaybackSession? {
         val trackId = prefs.getLong("playback_track_id", -1L)
-        if (trackId <= 0L) return null
+        if (trackId == -1L || trackId == 0L) return null
         val ids = prefs.getString("playback_playlist_ids", null)
             ?.split(',')
             ?.mapNotNull { it.trim().toLongOrNull() }
             .orEmpty()
+        val remoteMap = HashMap<Long, com.jk.mediaplayer.model.AudioItem>()
+        val rawRemote = prefs.getString("playback_remote_tracks_json", null)
+        if (!rawRemote.isNullOrBlank()) {
+            try {
+                val arr = org.json.JSONArray(rawRemote)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optLong("id", 0L)
+                    val path = o.optString("p", "").trim()
+                    if (id == 0L || path.isBlank()) continue
+                    val art = o.optString("art", "").trim().takeIf { it.isNotEmpty() }
+                    remoteMap[id] = com.jk.mediaplayer.model.AudioItem(
+                        id = id,
+                        title = o.optString("t", "Unknown Track"),
+                        artist = o.optString("a", "Unknown Artist"),
+                        album = o.optString("al", "Online"),
+                        duration = o.optLong("d", 0L).coerceAtLeast(0L),
+                        path = path,
+                        uri = android.net.Uri.parse(path),
+                        onlineArtUrl = art,
+                        folderName = o.optString("fn", "Online"),
+                        formatBadge = o.optString("b", "ONLINE")
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
         return PlaybackSession(
             trackId = trackId,
             playlistIds = ids,
             index = prefs.getInt("playback_index", 0),
-            source = prefs.getString("playback_source", "All Songs") ?: "All Songs"
+            source = prefs.getString("playback_source", "All Songs") ?: "All Songs",
+            remoteTracks = remoteMap
         )
     }
 
@@ -1263,6 +1319,98 @@ fun clearMetadataCache() {
     fun snoozeUpdateFor7Days(nowMs: Long = System.currentTimeMillis()) {
         val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
         prefs.edit().putLong("update_snoozed_until_ms", nowMs + sevenDaysMs).apply()
+    }
+
+    fun saveCachedAppUpdate(info: AppUpdateInfo?) {
+        if (info == null) {
+            prefs.edit().remove("cached_app_update_json").apply()
+            return
+        }
+        val json = org.json.JSONObject()
+            .put("cur", info.currentVersion)
+            .put("lat", info.latestVersion)
+            .put("dl", info.downloadUrl)
+            .put("rel", info.releasePageUrl)
+            .toString()
+        prefs.edit().putString("cached_app_update_json", json).apply()
+    }
+
+    fun getCachedAppUpdate(): AppUpdateInfo? {
+        val raw = prefs.getString("cached_app_update_json", null) ?: return null
+        return try {
+            val o = org.json.JSONObject(raw)
+            val lat = o.optString("lat", "").trim()
+            val dl = o.optString("dl", "").trim()
+            if (lat.isBlank() || dl.isBlank()) return null
+            AppUpdateInfo(
+                currentVersion = o.optString("cur", ""),
+                latestVersion = lat,
+                downloadUrl = dl,
+                releasePageUrl = o.optString("rel", dl)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isExtensionUpdateSnoozed(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val snoozedUntil = prefs.getLong("ext_update_snoozed_until_ms", 0L)
+        return snoozedUntil > nowMs
+    }
+
+    fun shouldCheckExtensionUpdateDaily(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val lastCheckMs = prefs.getLong("ext_update_last_checked_ms", 0L)
+        if (lastCheckMs <= 0L) return true
+        val oneDayMs = 24L * 60L * 60L * 1000L
+        return (nowMs - lastCheckMs) >= oneDayMs
+    }
+
+    fun markExtensionUpdateCheckedNow(nowMs: Long = System.currentTimeMillis()) {
+        prefs.edit().putLong("ext_update_last_checked_ms", nowMs).apply()
+    }
+
+    fun snoozeExtensionUpdateFor7Days(nowMs: Long = System.currentTimeMillis()) {
+        val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+        prefs.edit().putLong("ext_update_snoozed_until_ms", nowMs + sevenDaysMs).apply()
+    }
+
+    fun saveCachedExtensionUpdate(info: ExtensionUpdateBanner?) {
+        if (info == null) {
+            prefs.edit().remove("cached_ext_update_json").apply()
+            return
+        }
+        val json = org.json.JSONObject()
+            .put("auth", info.authority)
+            .put("name", info.extensionName)
+            .put("cur", info.currentVersion)
+            .put("lat", info.latestVersion)
+            .put("code", info.latestVersionCode)
+            .put("dl", info.downloadUrl)
+            .put("log", info.changelog)
+            .toString()
+        prefs.edit().putString("cached_ext_update_json", json).apply()
+    }
+
+    fun getCachedExtensionUpdate(): ExtensionUpdateBanner? {
+        val raw = prefs.getString("cached_ext_update_json", null) ?: return null
+        return try {
+            val o = org.json.JSONObject(raw)
+            val auth = o.optString("auth", "").trim()
+            val lat = o.optString("lat", "").trim()
+            val dl = o.optString("dl", "").trim()
+            if (auth.isBlank() || lat.isBlank() || dl.isBlank()) return null
+            ExtensionUpdateBanner(
+                authority = auth,
+                extensionName = o.optString("name", "Extension"),
+                currentVersion = o.optString("cur", ""),
+                latestVersion = lat,
+                latestVersionCode = o.optLong("code", 0L),
+                downloadUrl = dl,
+                changelog = o.optString("log", "")
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun getSubtitleFontCacheFingerprint(): String? {
@@ -1448,6 +1596,7 @@ data class PlaybackSession(
     val trackId: Long,
     val playlistIds: List<Long>,
     val index: Int,
-    val source: String
+    val source: String,
+    val remoteTracks: Map<Long, com.jk.mediaplayer.model.AudioItem> = emptyMap()
 )
 

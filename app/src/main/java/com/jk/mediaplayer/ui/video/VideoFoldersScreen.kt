@@ -226,13 +226,25 @@ fun VideoFoldersScreen(
                         }
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "JK Videos",
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.5).sp
-                    )
+                    Column {
+                        Text(
+                            text = "JK Videos",
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-0.5).sp
+                        )
+                        val headerAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
+                        val appUpdate = headerAppUpdate
+                        if (appUpdate != null) {
+                            com.jk.mediaplayer.ui.common.HeaderUpdateNotice(
+                                label = "App update available",
+                                downloadUrl = appUpdate.downloadUrl,
+                                isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+                                blinkGate = com.jk.mediaplayer.data.AppUpdateChecker.hasPlayedVideoHeaderBlink
+                            )
+                        }
+                    }
                 }
 
                 Row(

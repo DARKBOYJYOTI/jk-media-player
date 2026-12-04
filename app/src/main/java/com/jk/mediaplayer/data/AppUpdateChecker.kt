@@ -1,8 +1,13 @@
 package com.jk.mediaplayer.data
 
+import android.content.Context
 import android.os.Build
 import com.jk.mediaplayer.BuildConfig
+import com.jk.mediaplayer.extensions.MusicExtensionManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +23,17 @@ data class AppUpdateInfo(
     val releasePageUrl: String
 )
 
+/** Describes an available update for an enabled JK Music extension. */
+data class ExtensionUpdateBanner(
+    val authority: String,
+    val extensionName: String,
+    val currentVersion: String,
+    val latestVersion: String,
+    val latestVersionCode: Long,
+    val downloadUrl: String,
+    val changelog: String = ""
+)
+
 /**
  * Lightweight GitHub Releases update checker.
  * Runs at most once per app process on a background thread and fails silently on network errors.
@@ -30,14 +46,141 @@ object AppUpdateChecker {
     private const val READ_TIMEOUT_MS = 6_000
 
     private val checkedThisSession = AtomicBoolean(false)
+    private val checkedExtThisSession = AtomicBoolean(false)
+
+    val hasPlayedMusicHeaderBlink = AtomicBoolean(false)
+    val hasPlayedVideoHeaderBlink = AtomicBoolean(false)
+
+    private val _availableAppUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableAppUpdate: StateFlow<AppUpdateInfo?> = _availableAppUpdate.asStateFlow()
+
+    private val _availableExtUpdate = MutableStateFlow<ExtensionUpdateBanner?>(null)
+    val availableExtUpdate: StateFlow<ExtensionUpdateBanner?> = _availableExtUpdate.asStateFlow()
 
     suspend fun checkForUpdateIfNeeded(
         currentVersion: String = BuildConfig.VERSION_NAME,
         onCheckCompleted: () -> Unit = {}
     ): AppUpdateInfo? {
-        if (!checkedThisSession.compareAndSet(false, true)) return null
-        return withContext(Dispatchers.IO) {
+        if (!checkedThisSession.compareAndSet(false, true)) return _availableAppUpdate.value
+        val result = withContext(Dispatchers.IO) {
             fetchLatestUpdate(currentVersion, onCheckCompleted)
+        }
+        if (result != null) {
+            _availableAppUpdate.value = result
+        }
+        return result
+    }
+
+    /**
+     * Hydrates any cached App update for the subtle header/Settings banner (even while snoozed
+     * for 7 days) and runs a fresh check once per day. Returns non-null only when the update
+     * dialog itself should pop up (i.e. not snoozed).
+     */
+    suspend fun checkAppUpdateWithBanner(
+        prefsManager: PreferencesManager,
+        currentVersion: String = BuildConfig.VERSION_NAME
+    ): AppUpdateInfo? {
+        val cached = prefsManager.getCachedAppUpdate()
+        if (cached != null) {
+            if (isNewerVersion(cached.latestVersion, currentVersion)) {
+                _availableAppUpdate.value = cached.copy(currentVersion = normalizeDisplayVersion(currentVersion))
+            } else {
+                prefsManager.saveCachedAppUpdate(null)
+                _availableAppUpdate.value = null
+            }
+        }
+        val shouldFetch = prefsManager.shouldCheckForUpdateDaily() ||
+            (_availableAppUpdate.value == null && !prefsManager.isUpdateSnoozed())
+        if (shouldFetch && checkedThisSession.compareAndSet(false, true)) {
+            val fresh = withContext(Dispatchers.IO) {
+                fetchLatestUpdate(currentVersion) { prefsManager.markUpdateCheckedNow() }
+            }
+            if (fresh != null) {
+                prefsManager.saveCachedAppUpdate(fresh)
+                _availableAppUpdate.value = fresh
+            } else if (_availableAppUpdate.value != null) {
+                // Keep cached only if still newer than currentVersion
+                val cur = _availableAppUpdate.value
+                if (cur != null && !isNewerVersion(cur.latestVersion, currentVersion)) {
+                    prefsManager.saveCachedAppUpdate(null)
+                    _availableAppUpdate.value = null
+                }
+            }
+        }
+        return if (prefsManager.isUpdateSnoozed()) null else _availableAppUpdate.value
+    }
+
+    /**
+     * Hydrates any cached Extension update for the subtle header/Settings banner (even while
+     * snoozed for 7 days) and checks enabled extensions once per session/day. Returns non-null
+     * only when the Extension update dialog itself should pop up (i.e. not snoozed).
+     */
+    suspend fun checkExtensionUpdateWithBanner(
+        context: Context,
+        prefsManager: PreferencesManager
+    ): ExtensionUpdateBanner? {
+        val enabled = MusicExtensionManager.getEnabledExtensions(context)
+        if (enabled.isEmpty()) {
+            _availableExtUpdate.value = null
+            return null
+        }
+        val cached = prefsManager.getCachedExtensionUpdate()
+        if (cached != null) {
+            val installed = enabled.firstOrNull { it.authority == cached.authority }
+            if (installed != null && cached.latestVersionCode > installed.versionCode) {
+                _availableExtUpdate.value = cached.copy(
+                    currentVersion = normalizeDisplayVersion(installed.versionName)
+                )
+            } else {
+                prefsManager.saveCachedExtensionUpdate(null)
+                _availableExtUpdate.value = null
+            }
+        }
+        if (checkedExtThisSession.compareAndSet(false, true)) {
+            val shouldFetch = prefsManager.shouldCheckExtensionUpdateDaily() || _availableExtUpdate.value == null
+            if (shouldFetch) {
+                var found: ExtensionUpdateBanner? = null
+                var anyChecked = false
+                for (ext in enabled) {
+                    if (ext.updateUrl.isNullOrBlank()) continue
+                    anyChecked = true
+                    val upd = MusicExtensionManager.checkForExtensionUpdate(context, ext)
+                    if (upd != null) {
+                        found = ExtensionUpdateBanner(
+                            authority = ext.authority,
+                            extensionName = ext.name,
+                            currentVersion = normalizeDisplayVersion(ext.versionName),
+                            latestVersion = normalizeDisplayVersion(upd.latestVersion),
+                            latestVersionCode = upd.latestVersionCode,
+                            downloadUrl = upd.apkUrl,
+                            changelog = upd.changelog
+                        )
+                        break
+                    }
+                }
+                if (anyChecked) {
+                    prefsManager.markExtensionUpdateCheckedNow()
+                }
+                if (found != null) {
+                    prefsManager.saveCachedExtensionUpdate(found)
+                    _availableExtUpdate.value = found
+                } else if (anyChecked) {
+                    // Check succeeded with no newer version available
+                    prefsManager.saveCachedExtensionUpdate(null)
+                    _availableExtUpdate.value = null
+                }
+            }
+        }
+        return if (prefsManager.isExtensionUpdateSnoozed()) null else _availableExtUpdate.value
+    }
+
+    /** Hides extension update banner immediately if its extension is disabled or already updated. */
+    fun syncExtensionUpdateVisibility(context: Context) {
+        val current = _availableExtUpdate.value ?: return
+        val installed = MusicExtensionManager.getEnabledExtensions(context)
+            .firstOrNull { it.authority == current.authority }
+        if (installed == null || installed.versionCode >= current.latestVersionCode) {
+            _availableExtUpdate.value = null
         }
     }
 

@@ -279,6 +279,22 @@ fun SettingsScreen(
                                     color = textSecondary
                                 )
                             }
+                            val settingsAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
+                            val settingsExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableExtUpdate.collectAsState()
+                            val settingsUpdateLabel = when {
+                                settingsAppUpdate != null -> "App update available"
+                                settingsExtUpdate != null -> "Ext. update available"
+                                else -> null
+                            }
+                            val settingsUpdateUrl = settingsAppUpdate?.downloadUrl ?: settingsExtUpdate?.downloadUrl
+                            if (settingsUpdateLabel != null && settingsUpdateUrl != null) {
+                                Spacer(Modifier.height(10.dp))
+                                com.jk.mediaplayer.ui.common.SettingsCardUpdateNotice(
+                                    label = settingsUpdateLabel,
+                                    downloadUrl = settingsUpdateUrl,
+                                    isDark = isDark
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(24.dp))
@@ -990,6 +1006,7 @@ private fun MusicExtensionsPageContent(
                                 checked = ext.enabled,
                                 onCheckedChange = { checked ->
                                     prefsManager.setExtensionEnabled(ext.packageName, checked)
+                                    com.jk.mediaplayer.data.AppUpdateChecker.syncExtensionUpdateVisibility(context)
                                     extensions = com.jk.mediaplayer.extensions.MusicExtensionManager.discoverExtensions(context)
                                 },
                                 colors = SwitchDefaults.colors(

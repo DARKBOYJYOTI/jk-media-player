@@ -780,6 +780,23 @@ fun MusicScreen(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium
                                 )
+                            } else if (currentNavTab == 0) {
+                                val headerAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
+                                val headerExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableExtUpdate.collectAsState()
+                                val updateLabel = when {
+                                    headerAppUpdate != null -> "App update available"
+                                    headerExtUpdate != null -> "Ext. update available"
+                                    else -> null
+                                }
+                                val updateUrl = headerAppUpdate?.downloadUrl ?: headerExtUpdate?.downloadUrl
+                                if (updateLabel != null && updateUrl != null) {
+                                    com.jk.mediaplayer.ui.common.HeaderUpdateNotice(
+                                        label = updateLabel,
+                                        downloadUrl = updateUrl,
+                                        isDark = isDark,
+                                        blinkGate = com.jk.mediaplayer.data.AppUpdateChecker.hasPlayedMusicHeaderBlink
+                                    )
+                                }
                             }
                         }
                     }

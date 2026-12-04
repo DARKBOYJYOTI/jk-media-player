@@ -249,11 +249,14 @@ class MainActivity : ComponentActivity() {
             }
             var dismissedPermissionModal by remember { mutableStateOf(false) }
             var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+            var availableExtUpdate by remember { mutableStateOf<com.jk.mediaplayer.data.ExtensionUpdateBanner?>(null) }
 
             LaunchedEffect(showOnboarding, hasStoragePermission) {
-                if (!showOnboarding && hasStoragePermission && prefsManager.shouldCheckForUpdateDaily()) {
-                    availableUpdate = AppUpdateChecker.checkForUpdateIfNeeded(
-                        onCheckCompleted = { prefsManager.markUpdateCheckedNow() }
+                if (!showOnboarding && hasStoragePermission) {
+                    availableUpdate = AppUpdateChecker.checkAppUpdateWithBanner(prefsManager)
+                    availableExtUpdate = AppUpdateChecker.checkExtensionUpdateWithBanner(
+                        this@MainActivity,
+                        prefsManager
                     )
                 }
             }
@@ -306,6 +309,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val update = availableUpdate
+                    val extUpdate = availableExtUpdate
                     if (update != null) {
                         AppUpdateDialog(
                             updateInfo = update,
@@ -316,6 +320,17 @@ class MainActivity : ComponentActivity() {
                                 availableUpdate = null
                             },
                             onDismiss = { availableUpdate = null }
+                        )
+                    } else if (extUpdate != null) {
+                        com.jk.mediaplayer.ui.common.ExtensionUpdateDialog(
+                            updateInfo = extUpdate,
+                            accentColor = MusicRed,
+                            isDark = isDark,
+                            onIgnoreFor7Days = {
+                                prefsManager.snoozeExtensionUpdateFor7Days()
+                                availableExtUpdate = null
+                            },
+                            onDismiss = { availableExtUpdate = null }
                         )
                     }
                 }
