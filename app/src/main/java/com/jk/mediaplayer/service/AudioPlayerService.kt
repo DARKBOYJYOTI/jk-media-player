@@ -1775,7 +1775,7 @@ class AudioPlayerService : Service() {
         val position = if (customPosition >= 0L) customPosition else (playerController?.currentTime?.value ?: 0L)
         val track = _currentTrack.value
         val canLike = track?.canLike == true
-        val isFav = if (canLike && track != null) prefsManager.isFavorite(track.id) else false
+        val isFav = if (track != null && canLike) prefsManager.isFavorite(track.id) else false
 
         var actions = PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
