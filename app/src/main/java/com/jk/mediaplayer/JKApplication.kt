@@ -205,6 +205,7 @@ class JKApplication : Application(), ImageLoaderFactory {
             com.jk.mediaplayer.data.MediaScanner.loadPersistedMusic(this@JKApplication)
             VideoThumbnailCache.clearLegacyThumbnails(this@JKApplication)
             com.jk.mediaplayer.data.VideoMetadataManager.cleanLegacyCache(this@JKApplication)
+            OnlineMetadataFetcher.migrateAndTrimArtCaches(this@JKApplication)
             // The old eager artist prefetch marked failed lookups as "checked, no image" for the
             // whole library. Clear those markers once so on-demand fetching can retry them.
             val prefs = com.jk.mediaplayer.data.PreferencesManager(this@JKApplication)
@@ -240,7 +241,7 @@ class JKApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("media_thumb_cache"))
-                    .maxSizeBytes(150L * 1024 * 1024)
+                    .maxSizeBytes(80L * 1024 * 1024)
                     .build()
             }
             .crossfade(false)

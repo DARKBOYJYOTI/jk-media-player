@@ -103,10 +103,73 @@ object OnlineMetadataFetcher {
         }
     }
 
+    private const val MAX_ONLINE_ART_CACHE_BYTES = 60L * 1024L * 1024L
+    private const val MAX_LOCAL_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
+
     private fun getArtistCacheDir(context: Context): java.io.File {
-        val dir = java.io.File(context.filesDir, "artist_images")
+        val dir = java.io.File(context.cacheDir, "artist_images")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    /**
+     * Migrates legacy artwork folders out of `filesDir` (User Data) into `cacheDir` (Cache)
+     * and trims image caches via LRU so User Data stays small while recent offline artwork
+     * remains intact.
+     */
+    fun migrateAndTrimArtCaches(context: Context) {
+        try {
+            migrateLegacyDir(java.io.File(context.filesDir, "artist_images"), getArtistCacheDir(context))
+            migrateLegacyDir(java.io.File(context.filesDir, "album_art"), getAlbumArtCacheDir(context))
+            trimDirectoriesLru(
+                listOf(getAlbumArtCacheDir(context), getArtistCacheDir(context)),
+                MAX_ONLINE_ART_CACHE_BYTES
+            )
+            trimDirectoriesLru(
+                listOf(java.io.File(context.cacheDir, "audio_art")),
+                MAX_LOCAL_THUMB_CACHE_BYTES
+            )
+            trimDirectoriesLru(
+                listOf(java.io.File(context.cacheDir, "video_thumbs")),
+                MAX_LOCAL_THUMB_CACHE_BYTES
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun migrateLegacyDir(legacyDir: java.io.File, targetDir: java.io.File) {
+        if (!legacyDir.exists() || !legacyDir.isDirectory) return
+        if (!targetDir.exists()) targetDir.mkdirs()
+        legacyDir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                val dest = java.io.File(targetDir, file.name)
+                if (!dest.exists()) {
+                    if (!file.renameTo(dest)) {
+                        try {
+                            file.copyTo(dest, overwrite = false)
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+        legacyDir.deleteRecursively()
+    }
+
+    private fun trimDirectoriesLru(dirs: List<java.io.File>, maxBytes: Long) {
+        val files = dirs.flatMap { dir ->
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.filter { it.isFile }.orEmpty()
+            } else emptyList()
+        }
+        var totalBytes = files.sumOf { it.length() }
+        if (totalBytes <= maxBytes) return
+        val sortedOldestFirst = files.sortedBy { it.lastModified() }
+        for (file in sortedOldestFirst) {
+            if (totalBytes <= maxBytes) break
+            val len = file.length()
+            if (file.delete()) {
+                totalBytes -= len
+            }
+        }
     }
 
     private fun getLocalArtistFile(context: Context, cleanArtist: String): java.io.File {
@@ -201,7 +264,7 @@ object OnlineMetadataFetcher {
     }
 
     private fun getAlbumArtCacheDir(context: Context): java.io.File {
-        val dir = java.io.File(context.filesDir, "album_art")
+        val dir = java.io.File(context.cacheDir, "album_art")
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
