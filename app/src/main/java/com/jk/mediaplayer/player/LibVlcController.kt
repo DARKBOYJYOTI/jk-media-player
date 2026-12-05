@@ -142,6 +142,11 @@ class LibVlcController(
     // First TimeChanged>0 of this media. hasEverPlayed can't be used: Playing sets it before any TimeChanged.
     private var firstTimeChangedSeen: Boolean = false
     private var playbackStartTimeMs: Long = 0L
+    private var pausedAtRealtimeMs: Long = 0L
+    private var resumeWatchdogJob: kotlinx.coroutines.Job? = null
+    private var lastHttpUsername: String? = null
+    private var lastHttpPassword: String? = null
+    private var lastHttpHeaders: Map<String, String> = emptyMap()
 
     private val playerEventListener = MediaPlayer.EventListener { event ->
         when (event.type) {
@@ -192,6 +197,11 @@ class LibVlcController(
                 bufferingJob = null
                 playbackWatchdogJob?.cancel()
                 playbackWatchdogJob = null
+                resumeWatchdogJob?.cancel()
+                resumeWatchdogJob = null
+                if (pausedAtRealtimeMs == 0L) {
+                    pausedAtRealtimeMs = SystemClock.elapsedRealtime()
+                }
                 _isBuffering.value = false
                 lastTimeChangedPosMs = -1L
                 lastTimeChangedAtRealtimeMs = 0L
@@ -206,6 +216,9 @@ class LibVlcController(
                 bufferingJob = null
                 playbackWatchdogJob?.cancel()
                 playbackWatchdogJob = null
+                resumeWatchdogJob?.cancel()
+                resumeWatchdogJob = null
+                pausedAtRealtimeMs = 0L
                 _isBuffering.value = false
                 lastTimeChangedPosMs = -1L
                 lastTimeChangedAtRealtimeMs = 0L
@@ -225,6 +238,9 @@ class LibVlcController(
                     bufferingJob = null
                     playbackWatchdogJob?.cancel()
                     playbackWatchdogJob = null
+                    resumeWatchdogJob?.cancel()
+                    resumeWatchdogJob = null
+                    pausedAtRealtimeMs = 0L
                     _isBuffering.value = false
                     lastTimeChangedPosMs = pos
                     lastTimeChangedAtRealtimeMs = nowRt
@@ -609,11 +625,7 @@ class LibVlcController(
             if (!vout.areViewsAttached()) {
                 bindContainerToVout(layout, player)
             } else {
-                val w = if (explicitWidth > 0) explicitWidth else layout.width
-                val h = if (explicitHeight > 0) explicitHeight else layout.height
-                if (w > 0 && h > 0) {
-                    layout.applyFittedLayout(w, h)
-                }
+                layout.forceSurfaceResync(explicitWidth, explicitHeight)
             }
             player.setVideoTrackEnabled(true)
             applyResizeMode()
@@ -667,6 +679,9 @@ class LibVlcController(
         stopProgressUpdates()
         playbackWatchdogJob?.cancel()
         playbackWatchdogJob = null
+        resumeWatchdogJob?.cancel()
+        resumeWatchdogJob = null
+        pausedAtRealtimeMs = 0L
         isSwitchingMedia = true
         hasEnded = false
         hasEverPlayed = false
@@ -676,6 +691,9 @@ class LibVlcController(
         lastTimeChangedAtRealtimeMs = 0L
         hasUserSelectedSubtitle = false
         userSelectedSubtitleTrackId = -1
+        lastHttpUsername = username
+        lastHttpPassword = password
+        lastHttpHeaders = httpHeaders
         // Elapsed-realtime clock: pause() compares this value against SystemClock.elapsedRealtime()
         // to decide whether a fade is safe. Mixing it with the wall clock made the difference a
         // large negative number, so the fade branch never ran.
@@ -1066,14 +1084,80 @@ class LibVlcController(
             return
         }
         // Plain resume without a prior fade-out: keep the AudioTrack volume untouched.
+        val pausedDurationMs = if (pausedAtRealtimeMs > 0L) {
+            SystemClock.elapsedRealtime() - pausedAtRealtimeMs
+        } else {
+            0L
+        }
+        pausedAtRealtimeMs = 0L
+        val resumeTargetMs = _currentTime.value.coerceAtLeast(player.time.coerceAtLeast(0L))
+        val playTriggeredAtRt = SystemClock.elapsedRealtime()
+        if (isVideoFlow && pausedDurationMs >= 15_000L && attachedLayout != null) {
+            try {
+                if (!player.vlcVout.areViewsAttached()) {
+                    bindContainerToVout(attachedLayout!!, player)
+                }
+            } catch (_: Throwable) {}
+        }
         player.play()
         if (attachedLayout != null) {
             applyResizeMode()
+        }
+        if (isVideoFlow && hasEverPlayed) {
+            scheduleVideoResumeWatchdog(playTriggeredAtRt, resumeTargetMs)
+        }
+    }
+
+    /**
+     * Recovers transparently if Android's MediaCodec or AudioTrack was reclaimed/stalled while
+     * the video sat paused for a long time: first tries a lightweight keyframe nudge, then
+     * silently re-opens the media at the exact saved timestamp if playback still does not tick.
+     */
+    private fun scheduleVideoResumeWatchdog(playTriggeredAtRt: Long, resumeTargetMs: Long) {
+        resumeWatchdogJob?.cancel()
+        resumeWatchdogJob = progressScope.launch {
+            delay(900L)
+            val p1 = mediaPlayer ?: return@launch
+            if (!p1.isPlaying || lastTimeChangedAtRealtimeMs >= playTriggeredAtRt || isSwitchingMedia) {
+                return@launch
+            }
+            // Stage 1: Nudge MediaCodec/AudioTrack with a keyframe resync at the current position.
+            try {
+                if (attachedLayout != null) {
+                    reattachVideoLayout(resyncKeyframe = true)
+                } else if (resumeTargetMs > 0L) {
+                    p1.time = resumeTargetMs
+                }
+            } catch (_: Throwable) {}
+
+            delay(1400L)
+            val p2 = mediaPlayer ?: return@launch
+            if (!p2.isPlaying || lastTimeChangedAtRealtimeMs >= playTriggeredAtRt || isSwitchingMedia) {
+                return@launch
+            }
+            // Stage 2: Hardware decoder was reclaimed/deadlocked by OS during long pause;
+            // silently reopen the same media at the exact position.
+            if (lastPlayedPath.isNotEmpty() || lastPlayedUri != null) {
+                val target = _currentTime.value.coerceAtLeast(resumeTargetMs)
+                playMedia(
+                    path = lastPlayedPath,
+                    uri = lastPlayedUri,
+                    resumePositionMs = target,
+                    username = lastHttpUsername,
+                    password = lastHttpPassword,
+                    httpHeaders = lastHttpHeaders
+                )
+            }
         }
     }
 
     fun pause(immediate: Boolean = false) {
         val player = mediaPlayer ?: return
+        resumeWatchdogJob?.cancel()
+        resumeWatchdogJob = null
+        if (pausedAtRealtimeMs == 0L) {
+            pausedAtRealtimeMs = SystemClock.elapsedRealtime()
+        }
         if (immediate && pendingPause) {
             // Cut a running fade-out short: party pause must land on the host's beat.
             cancelVolumeRamp()

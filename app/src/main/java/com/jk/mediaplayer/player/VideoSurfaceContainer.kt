@@ -27,6 +27,7 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
     private var videoHeight: Int = 0
     private var sarNum: Int = 1
     private var sarDen: Int = 1
+    private val relayoutRunnable = Runnable { applyFittedLayout(this.width, this.height) }
 
     val isSurfaceValid: Boolean
         get() = videoSurface.holder.surface?.isValid == true
@@ -35,7 +36,8 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
         set(value) {
             if (field != value) {
                 field = value
-                post { applyFittedLayout(this.width, this.height) }
+                removeCallbacks(relayoutRunnable)
+                post(relayoutRunnable)
             }
         }
 
@@ -60,7 +62,8 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                 if (width > 0 && height > 0) {
-                    applyFittedLayout()
+                    removeCallbacks(relayoutRunnable)
+                    post(relayoutRunnable)
                 }
             }
 
@@ -85,31 +88,65 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
         this.videoHeight = height
         this.sarNum = safeNum
         this.sarDen = safeDen
-        post { applyFittedLayout(this.width, this.height) }
+        removeCallbacks(relayoutRunnable)
+        post(relayoutRunnable)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w > 0 && h > 0) {
-            applyFittedLayout(w, h)
+            // Never mutate child LayoutParams synchronously inside onSizeChanged (which runs
+            // during View.layout()): Android ViewRootImpl and Compose AndroidView drop
+            // requestLayout() calls issued mid-layout, leaving SurfaceView stuck at stale PiP
+            // top-left bounds on RealmeUI/ColorOS and Android 14+ (androidx/media#1237).
+            removeCallbacks(relayoutRunnable)
+            post(relayoutRunnable)
         }
     }
 
-    fun applyFittedLayout(containerW: Int = width, containerH: Int = height) {
+    /**
+     * Forces a fresh measure/layout pass and SurfaceFlinger geometry update after PiP exit or
+     * configuration changes so SurfaceView never stays stuck at stale top-left PiP bounds.
+     */
+    fun forceSurfaceResync(explicitWidth: Int = 0, explicitHeight: Int = 0) {
+        val w = if (explicitWidth > 0) explicitWidth else width
+        val h = if (explicitHeight > 0) explicitHeight else height
+        if (w <= 0 || h <= 0) {
+            removeCallbacks(relayoutRunnable)
+            post(relayoutRunnable)
+            return
+        }
+        applyFittedLayout(w, h, forceRelayout = true)
+    }
+
+    fun applyFittedLayout(
+        containerW: Int = width,
+        containerH: Int = height,
+        forceRelayout: Boolean = false
+    ) {
         if (containerW <= 0 || containerH <= 0) return
+        // Ensure the SurfaceHolder buffer always tracks View layout size rather than a stale
+        // fixed size from PiP mode.
+        try {
+            videoSurface.holder.setSizeFromLayout()
+        } catch (_: Throwable) {
+        }
         if (isInPipMode) {
             // In PiP mode keep the SurfaceView MATCH_PARENT so Android 12+ seamless PiP
             // pinch-to-resize scales smoothly in SurfaceFlinger without relayout jitter.
             val lp = videoSurface.layoutParams as? LayoutParams
                 ?: LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER)
-            if (lp.width != LayoutParams.MATCH_PARENT ||
+            val lpChanged = lp.width != LayoutParams.MATCH_PARENT ||
                 lp.height != LayoutParams.MATCH_PARENT ||
                 lp.gravity != Gravity.CENTER
-            ) {
+            if (lpChanged) {
                 lp.width = LayoutParams.MATCH_PARENT
                 lp.height = LayoutParams.MATCH_PARENT
                 lp.gravity = Gravity.CENTER
                 videoSurface.layoutParams = lp
+            }
+            if ((lpChanged || forceRelayout || videoSurface.width != containerW || videoSurface.height != containerH) && !isInLayout) {
+                forceMeasureAndLayoutChildren(containerW, containerH)
             }
             onBoundsUpdated?.invoke(containerW, containerH)
             return
@@ -133,7 +170,8 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
         }
         val lp = videoSurface.layoutParams as? LayoutParams
             ?: LayoutParams(fitW, fitH, Gravity.CENTER)
-        if (lp.width != fitW || lp.height != fitH || lp.gravity != Gravity.CENTER) {
+        val lpChanged = lp.width != fitW || lp.height != fitH || lp.gravity != Gravity.CENTER
+        if (lpChanged) {
             lp.width = fitW
             lp.height = fitH
             lp.gravity = Gravity.CENTER
@@ -141,15 +179,35 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
         }
         val subLp = subtitleSurface.layoutParams as? LayoutParams
             ?: LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER)
-        if (subLp.width != LayoutParams.MATCH_PARENT ||
+        val subChanged = subLp.width != LayoutParams.MATCH_PARENT ||
             subLp.height != LayoutParams.MATCH_PARENT ||
             subLp.gravity != Gravity.CENTER
-        ) {
+        if (subChanged) {
             subLp.width = LayoutParams.MATCH_PARENT
             subLp.height = LayoutParams.MATCH_PARENT
             subLp.gravity = Gravity.CENTER
             subtitleSurface.layoutParams = subLp
         }
+        val expectedLeft = (containerW - fitW) / 2
+        val expectedTop = (containerH - fitH) / 2
+        val boundsMismatch = kotlin.math.abs(videoSurface.width - fitW) > 2 ||
+            kotlin.math.abs(videoSurface.height - fitH) > 2 ||
+            kotlin.math.abs(videoSurface.left - expectedLeft) > 2 ||
+            kotlin.math.abs(videoSurface.top - expectedTop) > 2
+        if ((lpChanged || subChanged || forceRelayout || boundsMismatch) && !isInLayout) {
+            forceMeasureAndLayoutChildren(containerW, containerH)
+        }
         onBoundsUpdated?.invoke(fitW, fitH)
+    }
+
+    private fun forceMeasureAndLayoutChildren(containerW: Int, containerH: Int) {
+        if (containerW <= 0 || containerH <= 0 || !isAttachedToWindow) return
+        val wSpec = MeasureSpec.makeMeasureSpec(containerW, MeasureSpec.EXACTLY)
+        val hSpec = MeasureSpec.makeMeasureSpec(containerH, MeasureSpec.EXACTLY)
+        measure(wSpec, hSpec)
+        layout(left, top, left + containerW, top + containerH)
+        videoSurface.requestLayout()
+        videoSurface.invalidate()
+        requestLayout()
     }
 }

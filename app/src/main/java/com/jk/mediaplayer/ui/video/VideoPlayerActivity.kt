@@ -522,12 +522,20 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private var surfaceResyncToken by mutableIntStateOf(0)
+    private val pipExitSyncRunnables = mutableListOf<Runnable>()
+
+    private fun cancelPendingPipExitSyncs() {
+        val decor = window?.decorView ?: return
+        pipExitSyncRunnables.forEach { decor.removeCallbacks(it) }
+        pipExitSyncRunnables.clear()
+    }
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
         libVlcController.setPipMode(isInPictureInPictureMode)
+        cancelPendingPipExitSyncs()
         if (!isInPictureInPictureMode) {
             if (isFinishing || isDestroyed) {
                 libVlcController.pause()
@@ -537,13 +545,19 @@ class VideoPlayerActivity : ComponentActivity() {
                 updatePipParams()
                 // Direct VideoSurfaceContainer + vlcVout resizes smoothly with SurfaceFlinger
                 // without ever tearing down the MediaCodec surface or showing a black screen.
+                // RealmeUI/ColorOS expands PiP asynchronously (~200-350ms), so re-sync once the
+                // window animation settles to prevent SurfaceView sticking at top-left PiP bounds.
                 libVlcController.syncVideoSurfaceBounds()
-                window.decorView.post {
+                val syncAction = Runnable {
                     if (!isFinishing && !isDestroyed && !isInPipMode) {
                         hideSystemUI()
                         libVlcController.syncVideoSurfaceBounds()
                     }
                 }
+                pipExitSyncRunnables.add(syncAction)
+                window.decorView.post(syncAction)
+                window.decorView.postDelayed(syncAction, 180L)
+                window.decorView.postDelayed(syncAction, 380L)
             }
         }
     }
