@@ -83,6 +83,10 @@ class LibVlcController(
         isSwitchingMedia = false
         playbackWatchdogJob?.cancel()
         playbackWatchdogJob = null
+        firstFrameWatchdogJob?.cancel()
+        firstFrameWatchdogJob = null
+        resumeWatchdogJob?.cancel()
+        resumeWatchdogJob = null
         bufferingJob?.cancel()
         bufferingJob = null
         _isPlaying.value = false
@@ -147,6 +151,11 @@ class LibVlcController(
     private var lastHttpUsername: String? = null
     private var lastHttpPassword: String? = null
     private var lastHttpHeaders: Map<String, String> = emptyMap()
+    // Stall recovery (video): bounded reopen attempts, software-decode fallback for the 2nd try.
+    private var stallRecoveryAttempts: Int = 0
+    private var isRecoveryReopen: Boolean = false
+    private var softwareFallbackPath: String? = null
+    private var firstFrameWatchdogJob: kotlinx.coroutines.Job? = null
 
     private val playerEventListener = MediaPlayer.EventListener { event ->
         when (event.type) {
@@ -161,6 +170,7 @@ class LibVlcController(
                 _isPlaying.value = true
                 _isBuffering.value = false
                 _encounteredError.value = null
+                armFirstFrameWatchdog()
                 val currentVol = mediaPlayer?.volume ?: -1
                 val rampRunning = volumeRampJob?.isActive == true
                 if (!rampRunning && !isPausedAtZeroVolume && currentVol >= 0 && currentVol != lastRequestedVolume) {
@@ -199,6 +209,8 @@ class LibVlcController(
                 playbackWatchdogJob = null
                 resumeWatchdogJob?.cancel()
                 resumeWatchdogJob = null
+                firstFrameWatchdogJob?.cancel()
+                firstFrameWatchdogJob = null
                 if (pausedAtRealtimeMs == 0L) {
                     pausedAtRealtimeMs = SystemClock.elapsedRealtime()
                 }
@@ -252,6 +264,8 @@ class LibVlcController(
                     }
                     if (!firstTimeChangedSeen) {
                         firstTimeChangedSeen = true
+                        firstFrameWatchdogJob?.cancel()
+                        firstFrameWatchdogJob = null
                         onFirstAudioTick?.invoke()
                     }
                     if (awaitResyncFrame && resyncSeekJob?.isActive != true) {
@@ -602,6 +616,23 @@ class LibVlcController(
         }
     }
 
+    /**
+     * After PiP exit: if the SurfaceView geometry is still stale (stuck at the small top-left PiP
+     * rectangle, which RealmeUI/ColorOS does even after layout passes), recreate the surface and
+     * resync. Does nothing when the geometry is healthy, so normal devices never see a blink.
+     */
+    fun recoverPipSurfaceIfStale(): Boolean {
+        val layout = attachedLayout ?: return false
+        if (layout.isInPipMode || !layout.isSurfaceGeometryStale()) return false
+        layout.recreateVideoSurface {
+            try {
+                syncVideoSurfaceBounds()
+                reattachVideoLayout(resyncKeyframe = true)
+            } catch (_: Throwable) {}
+        }
+        return true
+    }
+
     /** Updates whether the container is currently in PiP mode so PiP resizing stays MATCH_PARENT smooth. */
     fun setPipMode(inPip: Boolean) {
         attachedLayout?.isInPipMode = inPip
@@ -669,6 +700,13 @@ class LibVlcController(
         lowLatencySync: Boolean = false
     ) {
         val vlc = libVLC ?: return
+        // A reopen triggered by stall recovery keeps its attempt counter; any other start resets it.
+        val isRecovering = isRecoveryReopen
+        isRecoveryReopen = false
+        if (!isRecovering) stallRecoveryAttempts = 0
+        if (softwareFallbackPath != null && softwareFallbackPath != path) softwareFallbackPath = null
+        firstFrameWatchdogJob?.cancel()
+        firstFrameWatchdogJob = null
         // A pause fade left running by the previous track must never act on the media that is
         // about to start: it would drop the volume to zero and pause the new song, which is heard
         // as "play, duck, play" while the UI still says playing.
@@ -706,6 +744,11 @@ class LibVlcController(
                 delay(500L)
                 if (!firstTimeChangedSeen && _encounteredError.value == null && !hasEnded) {
                     _isBuffering.value = true
+                    // Never spin forever: if no frame ever ticks, recover (bounded) or report.
+                    delay(stallLimitMs())
+                    if (!firstTimeChangedSeen && _encounteredError.value == null && !hasEnded) {
+                        recoverStalledPlayback()
+                    }
                 }
             }
         } else {
@@ -887,7 +930,8 @@ class LibVlcController(
                     deint == "BLEND"
 
                 val (hwEnabled, forceHW) = when {
-                    isLocalAudioFile || hwMode == "SOFTWARE" || needsSoftwarePipeline -> Pair(false, false)
+                    isLocalAudioFile || hwMode == "SOFTWARE" || needsSoftwarePipeline ||
+                        (softwareFallbackPath != null && softwareFallbackPath == path) -> Pair(false, false)
                     hwMode == "FORCE_HW" -> Pair(true, true)
                     else -> Pair(true, false)
                 }
@@ -977,6 +1021,17 @@ class LibVlcController(
                     delay(watchdogStepMs)
                     if (_isPlaying.value || hasEverPlayed || _encounteredError.value != null) return@launch
                     val player = mediaPlayer ?: return@launch
+                    // Hard ceiling: "Opening"/switching must not be treated as progress forever.
+                    if (SystemClock.elapsedRealtime() - playbackStartTimeMs > (if (isOnlineStream) 45_000L else 25_000L)) {
+                        reportError(
+                            if (isOnlineStream) {
+                                "Cannot connect to video stream. The link may be offline, invalid, or unreachable."
+                            } else {
+                                "Video playback timed out. The format or codec may be unsupported."
+                            }
+                        )
+                        return@launch
+                    }
                     val state = player.playerState
                     if (state == org.videolan.libvlc.interfaces.IMedia.State.Error) {
                         reportError(
@@ -1115,13 +1170,25 @@ class LibVlcController(
      */
     private fun scheduleVideoResumeWatchdog(playTriggeredAtRt: Long, resumeTargetMs: Long) {
         resumeWatchdogJob?.cancel()
+        // Generous deadlines: a slow device or a network stream can need well over a second for
+        // the first tick after resume. A short deadline turned normal resumes into reopen + spinner.
+        val online = isOnlineMedia()
+        val stage1Ms = if (online) 4_500L else 2_500L
+        val stage2Ms = if (online) 5_000L else 3_000L
         resumeWatchdogJob = progressScope.launch {
-            delay(900L)
+            delay(stage1Ms)
             val p1 = mediaPlayer ?: return@launch
             if (!p1.isPlaying || lastTimeChangedAtRealtimeMs >= playTriggeredAtRt || isSwitchingMedia) {
                 return@launch
             }
-            // Stage 1: Nudge MediaCodec/AudioTrack with a keyframe resync at the current position.
+            // A stream that is genuinely buffering is slow, not stuck: wait longer first.
+            if (online && _buffering.value in 1f..99f) {
+                delay(3_000L)
+                if (!p1.isPlaying || lastTimeChangedAtRealtimeMs >= playTriggeredAtRt || isSwitchingMedia) {
+                    return@launch
+                }
+            }
+            // Stage 1: nudge MediaCodec/AudioTrack with a keyframe resync at the current position.
             try {
                 if (attachedLayout != null) {
                     reattachVideoLayout(resyncKeyframe = true)
@@ -1130,25 +1197,65 @@ class LibVlcController(
                 }
             } catch (_: Throwable) {}
 
-            delay(1400L)
+            delay(stage2Ms)
             val p2 = mediaPlayer ?: return@launch
             if (!p2.isPlaying || lastTimeChangedAtRealtimeMs >= playTriggeredAtRt || isSwitchingMedia) {
                 return@launch
             }
-            // Stage 2: Hardware decoder was reclaimed/deadlocked by OS during long pause;
-            // silently reopen the same media at the exact position.
-            if (lastPlayedPath.isNotEmpty() || lastPlayedUri != null) {
-                val target = _currentTime.value.coerceAtLeast(resumeTargetMs)
-                playMedia(
-                    path = lastPlayedPath,
-                    uri = lastPlayedUri,
-                    resumePositionMs = target,
-                    username = lastHttpUsername,
-                    password = lastHttpPassword,
-                    httpHeaders = lastHttpHeaders
-                )
+            // Stage 2: decoder was reclaimed/deadlocked by the OS during the pause.
+            recoverStalledPlayback()
+        }
+    }
+
+    private fun isOnlineMedia(): Boolean {
+        val p = lastPlayedPath
+        val scheme = lastPlayedUri?.scheme?.lowercase()
+        return p.startsWith("http://", true) || p.startsWith("https://", true) ||
+            p.startsWith("rtsp://", true) || p.startsWith("rtmp://", true) ||
+            scheme == "http" || scheme == "https" || scheme == "rtsp" || scheme == "rtmp"
+    }
+
+    private fun stallLimitMs(): Long = if (isOnlineMedia()) 20_000L else 8_000L
+
+    /** Playing event arrived but no frame ever ticks: same bounded recovery, never a silent spinner. */
+    private fun armFirstFrameWatchdog() {
+        firstFrameWatchdogJob?.cancel()
+        firstFrameWatchdogJob = null
+        if (!isVideoFlow || firstTimeChangedSeen) return
+        firstFrameWatchdogJob = progressScope.launch {
+            delay(stallLimitMs())
+            if (!firstTimeChangedSeen && _encounteredError.value == null && mediaPlayer?.isPlaying == true) {
+                recoverStalledPlayback()
             }
         }
+    }
+
+    /**
+     * Bounded stall recovery for video: attempt 1 reopens at the saved position (hardware
+     * decode), attempt 2 reopens with software decoding (hardware decoder reclaimed/dead on some
+     * Realme/Oppo/Vivo builds). After that, report a real error instead of spinning forever.
+     */
+    private fun recoverStalledPlayback() {
+        if (!isVideoFlow) return
+        val path = lastPlayedPath
+        val uri = lastPlayedUri
+        if (path.isEmpty() && uri == null) return
+        if (stallRecoveryAttempts >= 2) {
+            reportError("Playback stalled. The video decoder or connection stopped responding. Please try again.")
+            return
+        }
+        stallRecoveryAttempts++
+        val target = _currentTime.value.coerceAtLeast(0L)
+        if (stallRecoveryAttempts >= 2) softwareFallbackPath = path
+        isRecoveryReopen = true
+        playMedia(
+            path = path,
+            uri = uri,
+            resumePositionMs = target,
+            username = lastHttpUsername,
+            password = lastHttpPassword,
+            httpHeaders = lastHttpHeaders
+        )
     }
 
     fun pause(immediate: Boolean = false) {

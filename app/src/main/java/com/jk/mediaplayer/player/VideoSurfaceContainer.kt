@@ -200,6 +200,40 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
         onBoundsUpdated?.invoke(fitW, fitH)
     }
 
+    /**
+     * True when the video SurfaceView is clearly not where a fitted video should be: its surface
+     * buffer disagrees with its view size, it is off-center (stuck top-left), or it fills neither
+     * axis of the container (still PiP-sized after PiP exit).
+     */
+    fun isSurfaceGeometryStale(): Boolean {
+        if (!isAttachedToWindow || width <= 0 || height <= 0) return false
+        val sw = videoSurface.width
+        val sh = videoSurface.height
+        if (sw <= 0 || sh <= 0) return false
+        val frame = videoSurface.holder.surfaceFrame
+        if (frame.width() > 0 && frame.height() > 0 &&
+            (kotlin.math.abs(frame.width() - sw) > 4 || kotlin.math.abs(frame.height() - sh) > 4)
+        ) return true
+        val cx = videoSurface.left + sw / 2
+        val cy = videoSurface.top + sh / 2
+        if (kotlin.math.abs(cx - width / 2) > 6 || kotlin.math.abs(cy - height / 2) > 6) return true
+        val fillsAnAxis = kotlin.math.abs(sw - width) <= 6 || kotlin.math.abs(sh - height) <= 6
+        return !fillsAnAxis
+    }
+
+    /** Destroys and recreates the video Surface (INVISIBLE -> VISIBLE), then calls [onRecreated]. */
+    fun recreateVideoSurface(onRecreated: () -> Unit) {
+        videoSurface.visibility = INVISIBLE
+        subtitleSurface.visibility = INVISIBLE
+        postDelayed({
+            videoSurface.visibility = VISIBLE
+            subtitleSurface.visibility = VISIBLE
+            removeCallbacks(relayoutRunnable)
+            post(relayoutRunnable)
+            postDelayed({ onRecreated() }, 120L)
+        }, 60L)
+    }
+
     private fun forceMeasureAndLayoutChildren(containerW: Int, containerH: Int) {
         if (containerW <= 0 || containerH <= 0 || !isAttachedToWindow) return
         val wSpec = MeasureSpec.makeMeasureSpec(containerW, MeasureSpec.EXACTLY)
