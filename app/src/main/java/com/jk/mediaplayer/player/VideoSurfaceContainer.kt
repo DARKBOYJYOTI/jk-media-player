@@ -17,7 +17,8 @@ import android.widget.FrameLayout
  * tears down the active SurfaceView during PiP transitions.
  */
 class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
-    val videoSurface: SurfaceView = SurfaceView(context)
+    var videoSurface: SurfaceView = SurfaceView(context)
+        private set
     val subtitleSurface: SurfaceView = SurfaceView(context).apply {
         setZOrderMediaOverlay(true)
         holder.setFormat(PixelFormat.TRANSLUCENT)
@@ -45,6 +46,23 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
     var onSurfaceAvailable: (() -> Unit)? = null
     var onSurfaceLost: (() -> Unit)? = null
 
+    private val surfaceHolderCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            onSurfaceAvailable?.invoke()
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            if (width > 0 && height > 0) {
+                removeCallbacks(relayoutRunnable)
+                post(relayoutRunnable)
+            }
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            onSurfaceLost?.invoke()
+        }
+    }
+
     init {
         setBackgroundColor(Color.BLACK)
         addView(
@@ -55,22 +73,7 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
             subtitleSurface,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER)
         )
-        videoSurface.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                onSurfaceAvailable?.invoke()
-            }
-
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                if (width > 0 && height > 0) {
-                    removeCallbacks(relayoutRunnable)
-                    post(relayoutRunnable)
-                }
-            }
-
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                onSurfaceLost?.invoke()
-            }
-        })
+        videoSurface.holder.addCallback(surfaceHolderCallback)
     }
 
     fun setVideoDimensions(width: Int, height: Int, sarNum: Int = 1, sarDen: Int = 1) {
@@ -201,37 +204,64 @@ class VideoSurfaceContainer(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * True when the video SurfaceView is clearly not where a fitted video should be: its surface
-     * buffer disagrees with its view size, it is off-center (stuck top-left), or it fills neither
-     * axis of the container (still PiP-sized after PiP exit).
+     * Replaces the video SurfaceView instance with a fresh one.
+     *
+     * On RealmeUI/ColorOS (Oppo/Realme) and FuntouchOS/OriginOS (Vivo), exiting seamless PiP
+     * leaves the existing SurfaceView's native SurfaceControl layer permanently cropped/scaled
+     * to the top-left PiP rectangle in SurfaceFlinger even when View.width/height and
+     * holder.surfaceFrame report full screen. Swapping in a new SurfaceView allocates a brand-new
+     * SurfaceControl unbound from the stale PiP leash.
      */
-    fun isSurfaceGeometryStale(): Boolean {
-        if (!isAttachedToWindow || width <= 0 || height <= 0) return false
-        val sw = videoSurface.width
-        val sh = videoSurface.height
-        if (sw <= 0 || sh <= 0) return false
-        val frame = videoSurface.holder.surfaceFrame
-        if (frame.width() > 0 && frame.height() > 0 &&
-            (kotlin.math.abs(frame.width() - sw) > 4 || kotlin.math.abs(frame.height() - sh) > 4)
-        ) return true
-        val cx = videoSurface.left + sw / 2
-        val cy = videoSurface.top + sh / 2
-        if (kotlin.math.abs(cx - width / 2) > 6 || kotlin.math.abs(cy - height / 2) > 6) return true
-        val fillsAnAxis = kotlin.math.abs(sw - width) <= 6 || kotlin.math.abs(sh - height) <= 6
-        return !fillsAnAxis
-    }
+    fun replaceVideoSurface(onSurfaceReady: () -> Unit) {
+        val oldSurface = videoSurface
+        val oldScaleX = oldSurface.scaleX
+        val oldScaleY = oldSurface.scaleY
+        val oldTransX = oldSurface.translationX
+        val oldTransY = oldSurface.translationY
+        try {
+            oldSurface.holder.removeCallback(surfaceHolderCallback)
+        } catch (_: Throwable) {}
 
-    /** Destroys and recreates the video Surface (INVISIBLE -> VISIBLE), then calls [onRecreated]. */
-    fun recreateVideoSurface(onRecreated: () -> Unit) {
-        videoSurface.visibility = INVISIBLE
-        subtitleSurface.visibility = INVISIBLE
-        postDelayed({
-            videoSurface.visibility = VISIBLE
-            subtitleSurface.visibility = VISIBLE
-            removeCallbacks(relayoutRunnable)
-            post(relayoutRunnable)
-            postDelayed({ onRecreated() }, 120L)
-        }, 60L)
+        val freshSurface = SurfaceView(context).apply {
+            scaleX = oldScaleX
+            scaleY = oldScaleY
+            translationX = oldTransX
+            translationY = oldTransY
+        }
+        videoSurface = freshSurface
+
+        var readyFired = false
+        freshSurface.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                if (!readyFired) {
+                    readyFired = true
+                    onSurfaceReady()
+                }
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                if (width > 0 && height > 0) {
+                    removeCallbacks(relayoutRunnable)
+                    post(relayoutRunnable)
+                }
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                if (videoSurface === freshSurface) {
+                    onSurfaceLost?.invoke()
+                }
+            }
+        })
+
+        try {
+            removeView(oldSurface)
+        } catch (_: Throwable) {}
+        addView(
+            freshSurface,
+            0,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER)
+        )
+        applyFittedLayout(width, height, forceRelayout = true)
     }
 
     private fun forceMeasureAndLayoutChildren(containerW: Int, containerH: Int) {

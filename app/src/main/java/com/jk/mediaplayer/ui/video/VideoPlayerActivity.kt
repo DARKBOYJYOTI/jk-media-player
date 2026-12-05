@@ -558,16 +558,19 @@ class VideoPlayerActivity : ComponentActivity() {
                 window.decorView.post(syncAction)
                 window.decorView.postDelayed(syncAction, 180L)
                 window.decorView.postDelayed(syncAction, 380L)
-                // Verify-then-escalate: if the surface is still stuck at the PiP rectangle once the
-                // window animation has settled, recreate the surface (no-op when already healthy).
+                // RealmeUI/ColorOS (Oppo/Realme) and FuntouchOS/OriginOS (Vivo) lock a native
+                // SurfaceControl crop/scale matrix onto the active SurfaceView during PiP that
+                // persists in SurfaceFlinger even after View.width/height return to full screen.
+                // Replace the video SurfaceView instance once the PiP exit transition settles.
                 val healAction = Runnable {
                     if (!isFinishing && !isDestroyed && !isInPipMode) {
-                        libVlcController.recoverPipSurfaceIfStale()
+                        hideSystemUI()
+                        surfaceResyncToken++
+                        libVlcController.recoverPipSurfaceOnExit()
                     }
                 }
                 pipExitSyncRunnables.add(healAction)
-                window.decorView.postDelayed(healAction, 700L)
-                window.decorView.postDelayed(healAction, 1300L)
+                window.decorView.postDelayed(healAction, 320L)
             }
         }
     }

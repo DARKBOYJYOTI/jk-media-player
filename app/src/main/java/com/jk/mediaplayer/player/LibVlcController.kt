@@ -617,17 +617,53 @@ class LibVlcController(
     }
 
     /**
-     * After PiP exit: if the SurfaceView geometry is still stale (stuck at the small top-left PiP
-     * rectangle, which RealmeUI/ColorOS does even after layout passes), recreate the surface and
-     * resync. Does nothing when the geometry is healthy, so normal devices never see a blink.
+     * After PiP exit: replaces the video SurfaceView instance with a fresh one so any native
+     * SurfaceControl crop/leash locked by RealmeUI/ColorOS (Oppo/Realme) or FuntouchOS/OriginOS
+     * (Vivo) during PiP is discarded, then re-attaches LibVLC vout and snaps to a clean keyframe.
      */
-    fun recoverPipSurfaceIfStale(): Boolean {
+    fun recoverPipSurfaceOnExit(): Boolean {
         val layout = attachedLayout ?: return false
-        if (layout.isInPipMode || !layout.isSurfaceGeometryStale()) return false
-        layout.recreateVideoSurface {
+        val player = mediaPlayer ?: return false
+        if (layout.isInPipMode) return false
+        awaitResyncFrame = true
+        _isResyncingVideo.value = true
+        resyncClearJob?.cancel()
+        resyncClearJob = progressScope.launch {
+            delay(950L)
+            awaitResyncFrame = false
+            _isResyncingVideo.value = false
+        }
+        try {
+            val vout = player.vlcVout
+            if (vout.areViewsAttached()) {
+                vout.detachViews()
+            }
+        } catch (_: Throwable) {}
+        layout.replaceVideoSurface {
             try {
-                syncVideoSurfaceBounds()
-                reattachVideoLayout(resyncKeyframe = true)
+                if (!layout.isInPipMode) {
+                    val wasPlaying = _isPlaying.value
+                    reattachVideoLayout(resyncKeyframe = wasPlaying)
+                    if (!wasPlaying && player.media != null) {
+                        val curTime = player.time.takeIf { it > 0L } ?: _currentTime.value
+                        val savedVol = player.volume
+                        player.volume = 0
+                        player.play()
+                        if (curTime > 0L) {
+                            player.time = curTime
+                        }
+                        layout.postDelayed({
+                            try {
+                                player.pause()
+                                _isPlaying.value = false
+                                if (savedVol >= 0) player.volume = savedVol
+                                applyResizeMode()
+                                awaitResyncFrame = false
+                                _isResyncingVideo.value = false
+                            } catch (_: Throwable) {}
+                        }, 140L)
+                    }
+                }
             } catch (_: Throwable) {}
         }
         return true
