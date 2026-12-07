@@ -33,6 +33,9 @@
         <intent>
             <action android:name="com.jk.mediaplayer.MUSIC_EXTENSION" />
         </intent>
+        <intent>
+            <action android:name="com.jk.mediaplayer.MEDIA_SERVER_EXTENSION" />
+        </intent>
     </queries>
 
     <application

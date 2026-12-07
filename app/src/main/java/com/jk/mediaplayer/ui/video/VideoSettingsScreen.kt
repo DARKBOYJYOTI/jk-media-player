@@ -287,6 +287,7 @@ fun VideoSettingsScreen(
                                 Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"),
                                 Triple("PLAYBACK", "Battery warning, picture in picture", "PLAYBACK"),
                                 Triple("LIBRARY", "Blacklists, network stream", "LIBRARY"),
+                                Triple("EXTENSIONS", "Media server, desktop & web streaming", "EXTENSIONS"),
                                 Triple("ABOUT", "About, terms of service, help", "ABOUT")
                             )
                             preferenceRows.forEach { (title, subtitle, key) ->
@@ -1208,6 +1209,25 @@ fun VideoSettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+                        }
+
+                        if (activeCategory == "EXTENSIONS") {
+            Text(
+                text = "EXTENSIONS",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = VideoIndigo,
+                letterSpacing = 1.sp,
+                modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
+            )
+            com.jk.mediaplayer.ui.common.ServerExtensionSection(
+                accentColor = VideoIndigo,
+                isDark = isDark,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary
+            )
                         }
 
                         if (activeCategory == "LIBRARY") {

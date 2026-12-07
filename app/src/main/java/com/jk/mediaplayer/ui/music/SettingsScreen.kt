@@ -504,6 +504,23 @@ fun SettingsScreen(
                             textPrimary = textPrimary,
                             textSecondary = textSecondary
                         )
+                        Spacer(Modifier.height(18.dp))
+                        Text(
+                            "MEDIA SERVER",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MusicCrimson,
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
+                        )
+                        com.jk.mediaplayer.ui.common.ServerExtensionSection(
+                            accentColor = MusicCrimson,
+                            isDark = isDark,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            textPrimary = textPrimary,
+                            textSecondary = textSecondary
+                        )
                     }
                     "PLAY PARTY" -> {
                         PlayPartySettingsPageContent(
