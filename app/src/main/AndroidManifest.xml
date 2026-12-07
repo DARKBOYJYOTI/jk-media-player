@@ -1000,6 +1000,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Two-way sync bridge for JK Media Server Extension -->
+        <provider
+            android:name=".extensions.MediaSyncProvider"
+            android:authorities="com.jk.mediaplayer.sync.provider"
+            android:exported="true" />
+
     </application>
 
 </manifest>

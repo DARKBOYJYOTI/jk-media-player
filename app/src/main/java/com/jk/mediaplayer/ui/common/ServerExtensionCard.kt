@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,8 +80,20 @@ fun ServerExtensionSection(
         mutableStateOf<Map<String, ServerExtensionManager.ServerStatus>>(emptyMap())
     }
     var busyAuthority by remember { mutableStateOf<String?>(null) }
-    var passwordDialogAuthority by remember { mutableStateOf<String?>(null) }
+
+    // Password setup / change modal
+    var passwordDialogExt by remember { mutableStateOf<ServerExtensionManager.InstalledServerExtension?>(null) }
+    var passwordStartAfterSave by remember { mutableStateOf(false) }
     var passwordDraft by remember { mutableStateOf("") }
+
+    // Battery optimization explanation modal
+    var batteryOptModalExt by remember { mutableStateOf<ServerExtensionManager.InstalledServerExtension?>(null) }
+
+    fun copyUrl(label: String, value: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+        AppToast.show("Copied: $value")
+    }
 
     fun refreshAll() {
         scope.launch {
@@ -93,6 +106,30 @@ fun ServerExtensionSection(
                 }
             }
             statusMap = next
+        }
+    }
+
+    fun startServerFlow(ext: ServerExtensionManager.InstalledServerExtension) {
+        scope.launch {
+            busyAuthority = ext.authority
+            val res = ServerExtensionManager.startServer(context, ext.authority)
+            if (res?.needsPassword == true) {
+                passwordDraft = ""
+                passwordStartAfterSave = true
+                passwordDialogExt = ext
+            } else if (res?.needsPermission == true) {
+                ServerExtensionManager.launchPermissionHelper(context, ext.packageName)
+            } else if (res != null) {
+                statusMap = statusMap + (ext.authority to res)
+                delay(350L)
+                ServerExtensionManager.getStatus(context, ext.authority)?.let { latest ->
+                    statusMap = statusMap + (ext.authority to latest)
+                    if (latest.running && !latest.batteryOptIgnored) {
+                        batteryOptModalExt = ext
+                    }
+                }
+            }
+            busyAuthority = null
         }
     }
 
@@ -162,10 +199,7 @@ fun ServerExtensionSection(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = cardBg,
-            border = BorderStroke(
-                1.dp,
-                if (isRunning) Color(0xFF22C55E).copy(alpha = 0.45f) else cardBorder
-            ),
+            border = BorderStroke(1.dp, cardBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -225,23 +259,22 @@ fun ServerExtensionSection(
                         checked = isRunning,
                         enabled = !isBusy,
                         onCheckedChange = { enable ->
-                            scope.launch {
-                                busyAuthority = ext.authority
-                                val res = if (enable) {
-                                    ServerExtensionManager.startServer(context, ext.authority)
+                            if (enable) {
+                                if (status != null && !status.hasPassword) {
+                                    passwordDraft = ""
+                                    passwordStartAfterSave = true
+                                    passwordDialogExt = ext
                                 } else {
-                                    ServerExtensionManager.stopServer(context, ext.authority)
+                                    startServerFlow(ext)
                                 }
-                                if (res?.needsPermission == true) {
-                                    ServerExtensionManager.launchPermissionHelper(context, ext.packageName)
-                                } else if (res != null) {
-                                    statusMap = statusMap + (ext.authority to res)
-                                    delay(350L)
-                                    ServerExtensionManager.getStatus(context, ext.authority)?.let {
+                            } else {
+                                scope.launch {
+                                    busyAuthority = ext.authority
+                                    ServerExtensionManager.stopServer(context, ext.authority)?.let {
                                         statusMap = statusMap + (ext.authority to it)
                                     }
+                                    busyAuthority = null
                                 }
-                                busyAuthority = null
                             }
                         },
                         colors = SwitchDefaults.colors(
@@ -264,8 +297,9 @@ fun ServerExtensionSection(
                 if (status != null) {
                     if (isRunning) {
                         Spacer(Modifier.height(14.dp))
-                        val primaryUrl = status.localUrl.ifBlank { status.url }
-                        // mDNS (.local) + IP fallback
+
+                        // Separate Section 1: mDNS (.local)
+                        val mdnsUrl = status.localUrl.ifBlank { "http://jkm.local:${status.port}" }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f),
@@ -273,143 +307,170 @@ fun ServerExtensionSection(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("JK Media Server URL", primaryUrl))
-                                    AppToast.show("Copied: $primaryUrl")
-                                }
+                                .clickable { copyUrl("JK Media Server mDNS", mdnsUrl) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("OPEN IN DESKTOP BROWSER (mDNS)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
+                                    Text(
+                                        "mDNS ADDRESS (RECOMMENDED)",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textSecondary,
+                                        letterSpacing = 0.8.sp
+                                    )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = primaryUrl,
+                                        text = mdnsUrl,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = accentColor,
                                         fontFamily = FontFamily.Monospace
                                     )
-                                    if (status.localUrl.isNotBlank() && status.url.isNotBlank() && status.localUrl != status.url) {
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = "IP fallback: ${status.url}",
-                                            fontSize = 11.5.sp,
-                                            color = textSecondary,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                    }
                                 }
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "Copy URL",
+                                    contentDescription = "Copy mDNS URL",
                                     tint = textSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
-                        // Password or 6-Digit Pairing PIN card
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f),
-                            border = BorderStroke(1.dp, cardBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        // Separate Section 2: Direct IP Address
+                        if (status.url.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f),
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { copyUrl("JK Media Server IP", status.url) }
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    if (status.hasPassword) {
-                                        Text("SERVER PASSWORD", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "LOCAL IP ADDRESS",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textSecondary,
+                                            letterSpacing = 0.8.sp
+                                        )
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = "Custom password active",
+                                            text = status.url,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF22C55E)
-                                        )
-                                    } else {
-                                        Text("PAIRING PIN (6 DIGITS)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = status.pin.chunked(3).joinToString(" "),
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
                                             color = textPrimary,
-                                            fontFamily = FontFamily.Monospace,
-                                            letterSpacing = 2.sp
+                                            fontFamily = FontFamily.Monospace
                                         )
                                     }
-                                }
-                                if (!status.hasPassword) {
-                                    IconButton(
-                                        onClick = {
-                                            scope.launch {
-                                                ServerExtensionManager.regeneratePin(context, ext.authority)?.let {
-                                                    statusMap = statusMap + (ext.authority to it)
-                                                    AppToast.show("New Pairing PIN generated")
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = "New PIN",
-                                            tint = accentColor
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        passwordDraft = ""
-                                        passwordDialogAuthority = ext.authority
-                                    }
-                                ) {
                                     Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = "Set Password",
-                                        tint = accentColor
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy IP URL",
+                                        tint = textSecondary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Always allow setting/changing password even when stopped
-                    if (!isRunning) {
-                        Spacer(Modifier.height(10.dp))
+                    // Server Password row (Password-only auth)
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                passwordDraft = ""
+                                passwordStartAfterSave = false
+                                passwordDialogExt = ext
+                            }
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    passwordDraft = ""
-                                    passwordDialogAuthority = ext.authority
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Server Password", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
                                 Text(
-                                    if (status.hasPassword) "Custom password set (tap to change)" else "Using 6-digit PIN (tap to set custom password)",
-                                    fontSize = 11.5.sp,
-                                    color = textSecondary
+                                    "SERVER PASSWORD",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textSecondary,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (status.hasPassword) "Password set (tap to change)" else "Not set — required before starting",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (status.hasPassword) Color(0xFF22C55E) else Color(0xFFF59E0B)
                                 )
                             }
                             Icon(
                                 imageVector = Icons.Default.Lock,
-                                contentDescription = null,
+                                contentDescription = "Set Password",
                                 tint = accentColor,
                                 modifier = Modifier.size(19.dp)
                             )
+                        }
+                    }
+
+                    // Background & Battery Optimization row
+                    if (!status.batteryOptIgnored) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f),
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { batteryOptModalExt = ext }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "BACKGROUND STABILITY",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textSecondary,
+                                        letterSpacing = 0.8.sp
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "Allow unrestricted battery usage",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textPrimary
+                                    )
+                                    Text(
+                                        text = "Prevents Android from pausing the server in background",
+                                        fontSize = 11.5.sp,
+                                        color = textSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.BatteryChargingFull,
+                                    contentDescription = "Allow Battery Optimization",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -425,7 +486,7 @@ fun ServerExtensionSection(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Share Music Library", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
-                            Text("Expose audio tracks, albums & art", fontSize = 11.5.sp, color = textSecondary)
+                            Text("Expose audio tracks, albums, playlists & sync", fontSize = 11.5.sp, color = textSecondary)
                         }
                         Switch(
                             checked = status.musicEnabled,
@@ -532,11 +593,12 @@ fun ServerExtensionSection(
         Spacer(Modifier.height(10.dp))
     }
 
-    val dialogAuth = passwordDialogAuthority
-    if (dialogAuth != null) {
-        val currentHasPass = statusMap[dialogAuth]?.hasPassword == true
+    // Password Setup / Change Dialog
+    val passExt = passwordDialogExt
+    if (passExt != null) {
+        val currentHasPass = statusMap[passExt.authority]?.hasPassword == true
         AlertDialog(
-            onDismissRequest = { passwordDialogAuthority = null },
+            onDismissRequest = { passwordDialogExt = null },
             containerColor = cardBg,
             title = {
                 Text(
@@ -548,7 +610,11 @@ fun ServerExtensionSection(
             text = {
                 Column {
                     Text(
-                        text = "Protect your desktop/browser Web UI with a custom password instead of a 6-digit PIN.",
+                        text = if (passwordStartAfterSave) {
+                            "Set a password (at least 4 characters) to protect your desktop & web access before starting the server."
+                        } else {
+                            "Enter a new password (at least 4 characters) for your JK Media Server Web UI."
+                        },
                         fontSize = 13.sp,
                         color = textSecondary
                     )
@@ -557,7 +623,8 @@ fun ServerExtensionSection(
                         value = passwordDraft,
                         onValueChange = { passwordDraft = it },
                         singleLine = true,
-                        label = { Text("New Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("Server Password") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -567,38 +634,68 @@ fun ServerExtensionSection(
                     enabled = passwordDraft.trim().length >= 4,
                     onClick = {
                         val pass = passwordDraft.trim()
-                        passwordDialogAuthority = null
+                        val shouldStart = passwordStartAfterSave
+                        passwordDialogExt = null
                         scope.launch {
-                            ServerExtensionManager.setPassword(context, dialogAuth, pass)?.let {
-                                statusMap = statusMap + (dialogAuth to it)
+                            ServerExtensionManager.setPassword(context, passExt.authority, pass)?.let {
+                                statusMap = statusMap + (passExt.authority to it)
                                 AppToast.show("Server password saved")
+                                if (shouldStart) {
+                                    startServerFlow(passExt)
+                                }
                             }
                         }
                     }
                 ) {
-                    Text("Save", color = accentColor, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (passwordStartAfterSave) "Save & Start" else "Save",
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
-                Row {
-                    if (currentHasPass) {
-                        TextButton(
-                            onClick = {
-                                passwordDialogAuthority = null
-                                scope.launch {
-                                    ServerExtensionManager.clearPassword(context, dialogAuth)?.let {
-                                        statusMap = statusMap + (dialogAuth to it)
-                                        AppToast.show("Switched back to 6-digit PIN")
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("Use PIN", color = Color(0xFFF43F5E))
-                        }
+                TextButton(onClick = { passwordDialogExt = null }) {
+                    Text("Cancel", color = textSecondary)
+                }
+            }
+        )
+    }
+
+    // Battery Optimization Explanation Modal
+    val batExt = batteryOptModalExt
+    if (batExt != null) {
+        AlertDialog(
+            onDismissRequest = { batteryOptModalExt = null },
+            containerColor = cardBg,
+            title = {
+                Text(
+                    text = "Keep Media Server Running",
+                    color = textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Android battery optimization can suspend JK Media Server when your screen turns off, disconnecting desktop or browser playback. Allow unrestricted battery usage so the server and WakeLock stay active until you stop it.",
+                    fontSize = 13.5.sp,
+                    color = textSecondary,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        batteryOptModalExt = null
+                        ServerExtensionManager.launchBatteryOptHelper(context, batExt.packageName)
                     }
-                    TextButton(onClick = { passwordDialogAuthority = null }) {
-                        Text("Cancel", color = textSecondary)
-                    }
+                ) {
+                    Text("Allow", color = accentColor, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { batteryOptModalExt = null }) {
+                    Text("Not Now", color = textSecondary)
                 }
             }
         )

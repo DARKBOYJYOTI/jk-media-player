@@ -310,6 +310,7 @@ fun SettingsScreen(
                         Triple("APPEARANCE", "Theme, launcher name, font, player volume bar", "APPEARANCE"),
                         Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"),
                         Triple("LIBRARY", "Filters, blacklists, network stream", "LIBRARY"),
+                        Triple("MEDIA SERVER", "Stream music & videos to desktop & web", "MEDIA SERVER"),
                         Triple("EXTENSIONS", "Installed extensions, toggles, and updates", "EXTENSIONS"),
                         Triple("PLAY PARTY", "Host or join a local party, display name", "PLAY PARTY"),
                         Triple("ABOUT", "About, terms of service, help", "ABOUT")
@@ -495,26 +496,19 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    "EXTENSIONS" -> {
-                        MusicExtensionsPageContent(
-                            prefsManager = prefsManager,
+                    "MEDIA SERVER" -> {
+                        com.jk.mediaplayer.ui.common.ServerExtensionSection(
+                            accentColor = MusicRed,
                             isDark = isDark,
                             cardBg = cardBg,
                             cardBorder = cardBorder,
                             textPrimary = textPrimary,
                             textSecondary = textSecondary
                         )
-                        Spacer(Modifier.height(18.dp))
-                        Text(
-                            "MEDIA SERVER",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MusicRed,
-                            letterSpacing = 1.sp,
-                            modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
-                        )
-                        com.jk.mediaplayer.ui.common.ServerExtensionSection(
-                            accentColor = MusicRed,
+                    }
+                    "EXTENSIONS" -> {
+                        MusicExtensionsPageContent(
+                            prefsManager = prefsManager,
                             isDark = isDark,
                             cardBg = cardBg,
                             cardBorder = cardBorder,

@@ -44,13 +44,13 @@ object ServerExtensionManager {
         val url: String,
         val localUrl: String = "",
         val port: Int,
-        val pin: String,
         val hasPassword: Boolean = false,
-        val authMode: String = "pin",
         val musicEnabled: Boolean,
         val videoEnabled: Boolean,
         val hasPermissions: Boolean,
+        val batteryOptIgnored: Boolean = false,
         val needsPermission: Boolean = false,
+        val needsPassword: Boolean = false,
         val devices: List<PairedClientDevice> = emptyList()
     )
 
@@ -120,14 +120,8 @@ object ServerExtensionManager {
     suspend fun stopServer(context: Context, authority: String): ServerStatus? =
         callProvider(context, authority, "stop", null, null)
 
-    suspend fun regeneratePin(context: Context, authority: String): ServerStatus? =
-        callProvider(context, authority, "regenerate_pin", null, null)
-
     suspend fun setPassword(context: Context, authority: String, password: String): ServerStatus? =
         callProvider(context, authority, "set_password", password, null)
-
-    suspend fun clearPassword(context: Context, authority: String): ServerStatus? =
-        callProvider(context, authority, "clear_password", null, null)
 
     suspend fun revokeDevice(context: Context, authority: String, deviceId: String): ServerStatus? =
         callProvider(context, authority, "revoke_device", deviceId, null)
@@ -153,6 +147,19 @@ object ServerExtensionManager {
             val intent = Intent().apply {
                 component = ComponentName(packageName, "$packageName.ServerPermissionActivity")
                 putExtra("extra_auto_start", true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun launchBatteryOptHelper(context: Context, packageName: String) {
+        try {
+            val intent = Intent().apply {
+                component = ComponentName(packageName, "$packageName.ServerPermissionActivity")
+                putExtra("extra_request_battery_opt", true)
+                putExtra("extra_auto_start", false)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -201,14 +208,14 @@ object ServerExtensionManager {
             running = b.getBoolean("running", false),
             url = b.getString("url").orEmpty(),
             localUrl = b.getString("local_url").orEmpty(),
-            port = b.getInt("port", 8096),
-            pin = b.getString("pin").orEmpty(),
+            port = b.getInt("port", 8080),
             hasPassword = b.getBoolean("has_password", false),
-            authMode = b.getString("auth_mode") ?: "pin",
             musicEnabled = b.getBoolean("music_enabled", true),
             videoEnabled = b.getBoolean("video_enabled", true),
             hasPermissions = b.getBoolean("has_permissions", false),
+            batteryOptIgnored = b.getBoolean("battery_opt_ignored", false),
             needsPermission = b.getBoolean("needs_permission", false),
+            needsPassword = b.getBoolean("needs_password", false),
             devices = devices
         )
     }

@@ -287,7 +287,7 @@ fun VideoSettingsScreen(
                                 Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"),
                                 Triple("PLAYBACK", "Battery warning, picture in picture", "PLAYBACK"),
                                 Triple("LIBRARY", "Blacklists, network stream", "LIBRARY"),
-                                Triple("EXTENSIONS", "Media server, desktop & web streaming", "EXTENSIONS"),
+                                Triple("MEDIA SERVER", "Stream music & videos to desktop & web", "MEDIA SERVER"),
                                 Triple("ABOUT", "About, terms of service, help", "ABOUT")
                             )
                             preferenceRows.forEach { (title, subtitle, key) ->
@@ -1211,9 +1211,9 @@ fun VideoSettingsScreen(
 
                         }
 
-                        if (activeCategory == "EXTENSIONS") {
+                        if (activeCategory == "MEDIA SERVER") {
             Text(
-                text = "EXTENSIONS",
+                text = "MEDIA SERVER",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 color = VideoIndigo,
