@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,10 +84,12 @@ fun ServerExtensionSection(
     }
     var busyAuthority by remember { mutableStateOf<String?>(null) }
 
-    // Password setup / change modal
+    // Password setup / change / view modal
     var passwordDialogExt by remember { mutableStateOf<ServerExtensionManager.InstalledServerExtension?>(null) }
     var passwordStartAfterSave by remember { mutableStateOf(false) }
     var passwordDraft by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var initialPasswordPrompted by remember { mutableStateOf(false) }
 
     // Battery optimization explanation modal
     var batteryOptModalExt by remember { mutableStateOf<ServerExtensionManager.InstalledServerExtension?>(null) }
@@ -106,6 +111,18 @@ fun ServerExtensionSection(
                 }
             }
             statusMap = next
+            if (!initialPasswordPrompted && passwordDialogExt == null) {
+                val missingPassExt = found.firstOrNull { ext ->
+                    next[ext.authority]?.hasPassword == false
+                }
+                if (missingPassExt != null) {
+                    initialPasswordPrompted = true
+                    passwordDraft = ""
+                    passwordVisible = false
+                    passwordStartAfterSave = false
+                    passwordDialogExt = missingPassExt
+                }
+            }
         }
     }
 
@@ -383,7 +400,7 @@ fun ServerExtensionSection(
                         }
                     }
 
-                    // Server Password row (Password-only auth)
+                    // Server Password row (Password-only auth — tap to view or change)
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -393,7 +410,8 @@ fun ServerExtensionSection(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                passwordDraft = ""
+                                passwordDraft = status.passwordPreview
+                                passwordVisible = false
                                 passwordStartAfterSave = false
                                 passwordDialogExt = ext
                             }
@@ -412,7 +430,7 @@ fun ServerExtensionSection(
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = if (status.hasPassword) "Password set (tap to change)" else "Not set — required before starting",
+                                    text = if (status.hasPassword) "Password set (tap to view or change)" else "Not set — tap to set password",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (status.hasPassword) Color(0xFF22C55E) else Color(0xFFF59E0B)
@@ -420,7 +438,7 @@ fun ServerExtensionSection(
                             }
                             Icon(
                                 imageVector = Icons.Default.Lock,
-                                contentDescription = "Set Password",
+                                contentDescription = "View or Change Password",
                                 tint = accentColor,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -623,8 +641,17 @@ fun ServerExtensionSection(
                         value = passwordDraft,
                         onValueChange = { passwordDraft = it },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         label = { Text("Server Password") },
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                    tint = textSecondary
+                                )
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
