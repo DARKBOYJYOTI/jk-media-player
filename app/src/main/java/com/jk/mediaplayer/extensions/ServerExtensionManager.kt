@@ -42,8 +42,11 @@ object ServerExtensionManager {
     data class ServerStatus(
         val running: Boolean,
         val url: String,
+        val localUrl: String = "",
         val port: Int,
         val pin: String,
+        val hasPassword: Boolean = false,
+        val authMode: String = "pin",
         val musicEnabled: Boolean,
         val videoEnabled: Boolean,
         val hasPermissions: Boolean,
@@ -191,8 +194,11 @@ object ServerExtensionManager {
         return ServerStatus(
             running = b.getBoolean("running", false),
             url = b.getString("url").orEmpty(),
+            localUrl = b.getString("local_url").orEmpty(),
             port = b.getInt("port", 8096),
             pin = b.getString("pin").orEmpty(),
+            hasPassword = b.getBoolean("has_password", false),
+            authMode = b.getString("auth_mode") ?: "pin",
             musicEnabled = b.getBoolean("music_enabled", true),
             videoEnabled = b.getBoolean("video_enabled", true),
             hasPermissions = b.getBoolean("has_permissions", false),

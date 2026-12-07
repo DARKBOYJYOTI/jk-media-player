@@ -22,14 +22,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +79,8 @@ fun ServerExtensionSection(
         mutableStateOf<Map<String, ServerExtensionManager.ServerStatus>>(emptyMap())
     }
     var busyAuthority by remember { mutableStateOf<String?>(null) }
+    var passwordDialogAuthority by remember { mutableStateOf<String?>(null) }
+    var passwordDraft by remember { mutableStateOf("") }
 
     fun refreshAll() {
         scope.launch {
@@ -258,7 +264,8 @@ fun ServerExtensionSection(
                 if (status != null) {
                     if (isRunning) {
                         Spacer(Modifier.height(14.dp))
-                        // LAN URL + Copy
+                        val primaryUrl = status.localUrl.ifBlank { status.url }
+                        // mDNS (.local) + IP fallback
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f),
@@ -268,8 +275,8 @@ fun ServerExtensionSection(
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("JK Media Server URL", status.url))
-                                    AppToast.show("Copied: ${status.url}")
+                                    cm?.setPrimaryClip(ClipData.newPlainText("JK Media Server URL", primaryUrl))
+                                    AppToast.show("Copied: $primaryUrl")
                                 }
                         ) {
                             Row(
@@ -277,15 +284,24 @@ fun ServerExtensionSection(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("OPEN IN DESKTOP BROWSER", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
+                                    Text("OPEN IN DESKTOP BROWSER (mDNS)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = status.url,
+                                        text = primaryUrl,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = accentColor,
                                         fontFamily = FontFamily.Monospace
                                     )
+                                    if (status.localUrl.isNotBlank() && status.url.isNotBlank() && status.localUrl != status.url) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = "IP fallback: ${status.url}",
+                                            fontSize = 11.5.sp,
+                                            color = textSecondary,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
                                 }
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
@@ -297,7 +313,7 @@ fun ServerExtensionSection(
                         }
 
                         Spacer(Modifier.height(10.dp))
-                        // 6-Digit Pairing PIN
+                        // Password or 6-Digit Pairing PIN card
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.04f),
@@ -309,34 +325,91 @@ fun ServerExtensionSection(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("PAIRING PIN (6 DIGITS)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = status.pin.chunked(3).joinToString(" "),
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = textPrimary,
-                                        fontFamily = FontFamily.Monospace,
-                                        letterSpacing = 2.sp
-                                    )
+                                    if (status.hasPassword) {
+                                        Text("SERVER PASSWORD", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = "Custom password active",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF22C55E)
+                                        )
+                                    } else {
+                                        Text("PAIRING PIN (6 DIGITS)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textSecondary, letterSpacing = 0.8.sp)
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = status.pin.chunked(3).joinToString(" "),
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textPrimary,
+                                            fontFamily = FontFamily.Monospace,
+                                            letterSpacing = 2.sp
+                                        )
+                                    }
+                                }
+                                if (!status.hasPassword) {
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                ServerExtensionManager.regeneratePin(context, ext.authority)?.let {
+                                                    statusMap = statusMap + (ext.authority to it)
+                                                    AppToast.show("New Pairing PIN generated")
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "New PIN",
+                                            tint = accentColor
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = {
-                                        scope.launch {
-                                            ServerExtensionManager.regeneratePin(context, ext.authority)?.let {
-                                                statusMap = statusMap + (ext.authority to it)
-                                                AppToast.show("New Pairing PIN generated")
-                                            }
-                                        }
+                                        passwordDraft = ""
+                                        passwordDialogAuthority = ext.authority
                                     }
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = "New PIN",
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Set Password",
                                         tint = accentColor
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Always allow setting/changing password even when stopped
+                    if (!isRunning) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    passwordDraft = ""
+                                    passwordDialogAuthority = ext.authority
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Server Password", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = textPrimary)
+                                Text(
+                                    if (status.hasPassword) "Custom password set (tap to change)" else "Using 6-digit PIN (tap to set custom password)",
+                                    fontSize = 11.5.sp,
+                                    color = textSecondary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
 
@@ -457,5 +530,77 @@ fun ServerExtensionSection(
             }
         }
         Spacer(Modifier.height(10.dp))
+    }
+
+    val dialogAuth = passwordDialogAuthority
+    if (dialogAuth != null) {
+        val currentHasPass = statusMap[dialogAuth]?.hasPassword == true
+        AlertDialog(
+            onDismissRequest = { passwordDialogAuthority = null },
+            containerColor = cardBg,
+            title = {
+                Text(
+                    text = if (currentHasPass) "Change Server Password" else "Set Server Password",
+                    color = textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "Protect your desktop/browser Web UI with a custom password instead of a 6-digit PIN.",
+                        fontSize = 13.sp,
+                        color = textSecondary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = passwordDraft,
+                        onValueChange = { passwordDraft = it },
+                        singleLine = true,
+                        label = { Text("New Password") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = passwordDraft.trim().length >= 4,
+                    onClick = {
+                        val pass = passwordDraft.trim()
+                        passwordDialogAuthority = null
+                        scope.launch {
+                            ServerExtensionManager.setPassword(context, dialogAuth, pass)?.let {
+                                statusMap = statusMap + (dialogAuth to it)
+                                AppToast.show("Server password saved")
+                            }
+                        }
+                    }
+                ) {
+                    Text("Save", color = accentColor, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (currentHasPass) {
+                        TextButton(
+                            onClick = {
+                                passwordDialogAuthority = null
+                                scope.launch {
+                                    ServerExtensionManager.clearPassword(context, dialogAuth)?.let {
+                                        statusMap = statusMap + (dialogAuth to it)
+                                        AppToast.show("Switched back to 6-digit PIN")
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("Use PIN", color = Color(0xFFF43F5E))
+                        }
+                    }
+                    TextButton(onClick = { passwordDialogAuthority = null }) {
+                        Text("Cancel", color = textSecondary)
+                    }
+                }
+            }
+        )
     }
 }
