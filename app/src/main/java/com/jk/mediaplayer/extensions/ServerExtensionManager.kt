@@ -123,6 +123,12 @@ object ServerExtensionManager {
     suspend fun regeneratePin(context: Context, authority: String): ServerStatus? =
         callProvider(context, authority, "regenerate_pin", null, null)
 
+    suspend fun setPassword(context: Context, authority: String, password: String): ServerStatus? =
+        callProvider(context, authority, "set_password", password, null)
+
+    suspend fun clearPassword(context: Context, authority: String): ServerStatus? =
+        callProvider(context, authority, "clear_password", null, null)
+
     suspend fun revokeDevice(context: Context, authority: String, deviceId: String): ServerStatus? =
         callProvider(context, authority, "revoke_device", deviceId, null)
 
