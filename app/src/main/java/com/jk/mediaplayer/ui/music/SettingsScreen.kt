@@ -509,12 +509,12 @@ fun SettingsScreen(
                             "MEDIA SERVER",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MusicCrimson,
+                            color = MusicRed,
                             letterSpacing = 1.sp,
                             modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
                         )
                         com.jk.mediaplayer.ui.common.ServerExtensionSection(
-                            accentColor = MusicCrimson,
+                            accentColor = MusicRed,
                             isDark = isDark,
                             cardBg = cardBg,
                             cardBorder = cardBorder,
