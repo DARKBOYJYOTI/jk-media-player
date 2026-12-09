@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import com.jk.mediaplayer.data.PreferencesManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -21,6 +22,7 @@ object ServerExtensionManager {
     private const val META_AUTHORITY = "com.jk.mediaplayer.extension.authority"
     private const val META_NAME = "com.jk.mediaplayer.extension.name"
     private const val META_DESCRIPTION = "com.jk.mediaplayer.extension.description"
+    private const val META_UPDATE_URL = "com.jk.mediaplayer.extension.update_url"
 
     data class InstalledServerExtension(
         val packageName: String,
@@ -28,7 +30,9 @@ object ServerExtensionManager {
         val name: String,
         val description: String,
         val versionName: String,
-        val versionCode: Long
+        val versionCode: Long,
+        val updateUrl: String? = null,
+        val enabled: Boolean = true
     )
 
     data class PairedClientDevice(
@@ -72,6 +76,7 @@ object ServerExtensionManager {
             emptyList()
         }
 
+        val disabledPackages = PreferencesManager(context).getDisabledExtensionPackages()
         val out = mutableListOf<InstalledServerExtension>()
         val seen = mutableSetOf<String>()
         for (ri in services) {
@@ -81,6 +86,7 @@ object ServerExtensionManager {
             if (authority.isEmpty() || !seen.add(authority)) continue
             val name = meta.getString(META_NAME)?.trim()?.takeIf { it.isNotEmpty() } ?: "JK Media Server"
             val desc = meta.getString(META_DESCRIPTION)?.trim().orEmpty()
+            val updateUrl = meta.getString(META_UPDATE_URL)?.trim()?.takeIf { it.isNotEmpty() }
             val pkgInfo = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getPackageInfo(svc.packageName, PackageManager.PackageInfoFlags.of(0))
@@ -105,12 +111,17 @@ object ServerExtensionManager {
                     name = name,
                     description = desc,
                     versionName = verName,
-                    versionCode = verCode
+                    versionCode = verCode,
+                    updateUrl = updateUrl,
+                    enabled = !disabledPackages.contains(svc.packageName)
                 )
             )
         }
         return out
     }
+
+    fun getEnabledServerExtensions(context: Context): List<InstalledServerExtension> =
+        discoverServerExtensions(context).filter { it.enabled }
 
     suspend fun getStatus(context: Context, authority: String): ServerStatus? =
         callProvider(context, authority, "status", null, null)

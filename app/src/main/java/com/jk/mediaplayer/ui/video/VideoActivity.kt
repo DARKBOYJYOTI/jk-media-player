@@ -130,10 +130,16 @@ class VideoActivity : ComponentActivity() {
             }
             var dismissedPermissionModal by remember { mutableStateOf(false) }
             var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+            var availableExtUpdate by remember { mutableStateOf<com.jk.mediaplayer.data.ExtensionUpdateBanner?>(null) }
 
             LaunchedEffect(showOnboarding, hasStoragePermission) {
                 if (!showOnboarding && hasStoragePermission) {
                     availableUpdate = AppUpdateChecker.checkAppUpdateWithBanner(prefsManager)
+                    availableExtUpdate = AppUpdateChecker.checkExtensionUpdateWithBanner(
+                        this@VideoActivity,
+                        prefsManager,
+                        appTarget = "video"
+                    )
                 }
             }
 
@@ -188,6 +194,7 @@ class VideoActivity : ComponentActivity() {
                     }
 
                     val update = availableUpdate
+                    val extUpdate = availableExtUpdate
                     if (update != null) {
                         AppUpdateDialog(
                             updateInfo = update,
@@ -198,6 +205,17 @@ class VideoActivity : ComponentActivity() {
                                 availableUpdate = null
                             },
                             onDismiss = { availableUpdate = null }
+                        )
+                    } else if (extUpdate != null) {
+                        com.jk.mediaplayer.ui.common.ExtensionUpdateDialog(
+                            updateInfo = extUpdate,
+                            accentColor = VideoIndigo,
+                            isDark = isDark,
+                            onIgnoreFor7Days = {
+                                prefsManager.snoozeExtensionUpdateFor7Days()
+                                availableExtUpdate = null
+                            },
+                            onDismiss = { availableExtUpdate = null }
                         )
                     }
                 }

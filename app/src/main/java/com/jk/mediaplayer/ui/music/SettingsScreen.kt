@@ -107,6 +107,25 @@ fun SettingsScreen(
     var showPlayPartyHelpDialog by remember { mutableStateOf(false) }
     val mainSettingsScrollState = rememberScrollState()
     val settingsScope = rememberCoroutineScope()
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var hasEnabledServerExt by remember {
+        mutableStateOf(
+            com.jk.mediaplayer.extensions.ServerExtensionManager.getEnabledServerExtensions(context).isNotEmpty()
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasEnabledServerExt = com.jk.mediaplayer.extensions.ServerExtensionManager
+                    .getEnabledServerExtensions(context).isNotEmpty()
+                if (!hasEnabledServerExt && settingsCategory == "MEDIA SERVER") {
+                    settingsCategory = null
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         BackHandler(enabled = activeBlacklistSubScreen == null) {
@@ -306,15 +325,17 @@ fun SettingsScreen(
                         letterSpacing = 1.sp,
                         modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
                     )
-                    val preferenceRows = listOf(
-                        Triple("APPEARANCE", "Theme, launcher name, font, player volume bar", "APPEARANCE"),
-                        Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"),
-                        Triple("LIBRARY", "Filters, blacklists, network stream", "LIBRARY"),
-                        Triple("MEDIA SERVER", "Stream music & videos to desktop & web", "MEDIA SERVER"),
-                        Triple("EXTENSIONS", "Installed extensions, toggles, and updates", "EXTENSIONS"),
-                        Triple("PLAY PARTY", "Host or join a local party, display name", "PLAY PARTY"),
-                        Triple("ABOUT", "About, terms of service, help", "ABOUT")
-                    )
+                    val preferenceRows = buildList {
+                        add(Triple("APPEARANCE", "Theme, launcher name, font, player volume bar", "APPEARANCE"))
+                        add(Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"))
+                        add(Triple("LIBRARY", "Filters, blacklists, network stream", "LIBRARY"))
+                        if (hasEnabledServerExt) {
+                            add(Triple("MEDIA SERVER", "Stream music & videos to desktop & web", "MEDIA SERVER"))
+                        }
+                        add(Triple("EXTENSIONS", "Installed & available extensions, updates", "EXTENSIONS"))
+                        add(Triple("PLAY PARTY", "Host or join a local party, display name", "PLAY PARTY"))
+                        add(Triple("ABOUT", "About, terms of service, help", "ABOUT"))
+                    }
                     preferenceRows.forEach { (title, subtitle, key) ->
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -507,13 +528,18 @@ fun SettingsScreen(
                         )
                     }
                     "EXTENSIONS" -> {
-                        MusicExtensionsPageContent(
-                            prefsManager = prefsManager,
+                        com.jk.mediaplayer.ui.common.ExtensionsPageContent(
+                            appTarget = "music",
+                            accentColor = MusicRed,
                             isDark = isDark,
                             cardBg = cardBg,
                             cardBorder = cardBorder,
                             textPrimary = textPrimary,
-                            textSecondary = textSecondary
+                            textSecondary = textSecondary,
+                            onExtensionsChanged = {
+                                hasEnabledServerExt = com.jk.mediaplayer.extensions.ServerExtensionManager
+                                    .getEnabledServerExtensions(context).isNotEmpty()
+                            }
                         )
                     }
                     "PLAY PARTY" -> {

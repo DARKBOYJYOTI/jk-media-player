@@ -134,6 +134,10 @@ class MediaSyncProvider : ContentProvider() {
 
         root.put("filterShortAudio", prefs.isFilterShortAudio())
 
+        val disabledExtArr = JSONArray()
+        prefs.getDisabledExtensionPackages().forEach { disabledExtArr.put(it) }
+        root.put("disabledExtensionPackages", disabledExtArr)
+
         return Bundle().apply {
             putString("json", root.toString())
         }

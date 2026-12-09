@@ -77,7 +77,7 @@ fun ServerExtensionSection(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var extensions by remember {
-        mutableStateOf(ServerExtensionManager.discoverServerExtensions(context))
+        mutableStateOf(ServerExtensionManager.getEnabledServerExtensions(context))
     }
     var statusMap by remember {
         mutableStateOf<Map<String, ServerExtensionManager.ServerStatus>>(emptyMap())
@@ -102,7 +102,7 @@ fun ServerExtensionSection(
 
     fun refreshAll() {
         scope.launch {
-            val found = ServerExtensionManager.discoverServerExtensions(context)
+            val found = ServerExtensionManager.getEnabledServerExtensions(context)
             extensions = found
             val next = mutableMapOf<String, ServerExtensionManager.ServerStatus>()
             for (ext in found) {
@@ -162,51 +162,15 @@ fun ServerExtensionSection(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    if (extensions.isEmpty()) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = cardBg,
-            border = BorderStroke(1.dp, cardBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accentColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Devices,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "JK Media Server Extension",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = textPrimary
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Not installed. Install the JK Media Server extension APK to stream Music & Videos securely to Desktop & Web browsers over Wi-Fi.",
-                        fontSize = 12.5.sp,
-                        color = textSecondary,
-                        lineHeight = 17.sp
-                    )
-                }
-            }
-        }
-        return
-    }
+    if (extensions.isEmpty()) return
+
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = accentColor,
+        uncheckedThumbColor = textSecondary,
+        uncheckedTrackColor = if (isDark) Color(0xFF2A2D3A) else Color(0xFFE2E4EB),
+        uncheckedBorderColor = Color.Transparent
+    )
 
     extensions.forEach { ext ->
         val status = statusMap[ext.authority]
@@ -294,10 +258,7 @@ fun ServerExtensionSection(
                                 }
                             }
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = accentColor
-                        )
+                        colors = switchColors
                     )
                 }
 
@@ -515,7 +476,7 @@ fun ServerExtensionSection(
                                     }
                                 }
                             },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accentColor)
+                            colors = switchColors
                         )
                     }
                     Spacer(Modifier.height(6.dp))
@@ -537,7 +498,7 @@ fun ServerExtensionSection(
                                     }
                                 }
                             },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accentColor)
+                            colors = switchColors
                         )
                     }
 

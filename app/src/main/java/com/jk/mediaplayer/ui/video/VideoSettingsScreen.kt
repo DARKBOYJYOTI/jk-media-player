@@ -118,6 +118,26 @@ fun VideoSettingsScreen(
         label = "alpha"
     )
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var hasEnabledServerExt by remember {
+        mutableStateOf(
+            com.jk.mediaplayer.extensions.ServerExtensionManager.getEnabledServerExtensions(context).isNotEmpty()
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasEnabledServerExt = com.jk.mediaplayer.extensions.ServerExtensionManager
+                    .getEnabledServerExtensions(context).isNotEmpty()
+                if (!hasEnabledServerExt && settingsCategory == "MEDIA SERVER") {
+                    settingsCategory = null
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         BackHandler(enabled = activeBlacklistSubScreen == null) {
             if (settingsCategory != null) settingsCategory = null else onBack()
@@ -261,12 +281,18 @@ fun VideoSettingsScreen(
                                         )
                                     }
                                     val settingsAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
-                                    val appUpdate = settingsAppUpdate
-                                    if (appUpdate != null) {
+                                    val settingsExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableExtUpdate.collectAsState()
+                                    val settingsUpdateLabel = when {
+                                        settingsAppUpdate != null -> "App update available"
+                                        settingsExtUpdate != null -> "Ext. update available"
+                                        else -> null
+                                    }
+                                    val settingsUpdateUrl = settingsAppUpdate?.downloadUrl ?: settingsExtUpdate?.downloadUrl
+                                    if (settingsUpdateLabel != null && settingsUpdateUrl != null) {
                                         Spacer(modifier = Modifier.height(10.dp))
                                         com.jk.mediaplayer.ui.common.SettingsCardUpdateNotice(
-                                            label = "App update available",
-                                            downloadUrl = appUpdate.downloadUrl,
+                                            label = settingsUpdateLabel,
+                                            downloadUrl = settingsUpdateUrl,
                                             isDark = isDark
                                         )
                                     }
@@ -281,15 +307,18 @@ fun VideoSettingsScreen(
                                 letterSpacing = 1.sp,
                                 modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
                             )
-                            val preferenceRows = listOf(
-                                Triple("APPEARANCE", "Theme, launcher name, font", "APPEARANCE"),
-                                Triple("VIDEO QUALITY", "Picture profile, decoder, deinterlace", "DISPLAY"),
-                                Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"),
-                                Triple("PLAYBACK", "Battery warning, picture in picture", "PLAYBACK"),
-                                Triple("LIBRARY", "Blacklists, network stream", "LIBRARY"),
-                                Triple("MEDIA SERVER", "Stream music & videos to desktop & web", "MEDIA SERVER"),
-                                Triple("ABOUT", "About, terms of service, help", "ABOUT")
-                            )
+                            val preferenceRows = buildList {
+                                add(Triple("APPEARANCE", "Theme, launcher name, font", "APPEARANCE"))
+                                add(Triple("VIDEO QUALITY", "Picture profile, decoder, deinterlace", "DISPLAY"))
+                                add(Triple("SOUND", "System equalizer, 200% volume boost", "SOUND"))
+                                add(Triple("PLAYBACK", "Battery warning, picture in picture", "PLAYBACK"))
+                                add(Triple("LIBRARY", "Blacklists, network stream", "LIBRARY"))
+                                if (hasEnabledServerExt) {
+                                    add(Triple("MEDIA SERVER", "Stream music & videos to desktop & web", "MEDIA SERVER"))
+                                }
+                                add(Triple("EXTENSIONS", "Installed & available extensions, updates", "EXTENSIONS"))
+                                add(Triple("ABOUT", "About, terms of service, help", "ABOUT"))
+                            }
                             preferenceRows.forEach { (title, subtitle, key) ->
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),
@@ -1227,6 +1256,22 @@ fun VideoSettingsScreen(
                 cardBorder = cardBorder,
                 textPrimary = textPrimary,
                 textSecondary = textSecondary
+            )
+                        }
+
+                        if (activeCategory == "EXTENSIONS") {
+            com.jk.mediaplayer.ui.common.ExtensionsPageContent(
+                appTarget = "video",
+                accentColor = VideoIndigo,
+                isDark = isDark,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                onExtensionsChanged = {
+                    hasEnabledServerExt = com.jk.mediaplayer.extensions.ServerExtensionManager
+                        .getEnabledServerExtensions(context).isNotEmpty()
+                }
             )
                         }
 

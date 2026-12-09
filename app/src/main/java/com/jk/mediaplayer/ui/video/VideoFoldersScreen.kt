@@ -235,11 +235,17 @@ fun VideoFoldersScreen(
                             letterSpacing = (-0.5).sp
                         )
                         val headerAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
-                        val appUpdate = headerAppUpdate
-                        if (appUpdate != null) {
+                        val headerExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableExtUpdate.collectAsState()
+                        val headerUpdateLabel = when {
+                            headerAppUpdate != null -> "App update available"
+                            headerExtUpdate != null -> "Ext. update available"
+                            else -> null
+                        }
+                        val headerUpdateUrl = headerAppUpdate?.downloadUrl ?: headerExtUpdate?.downloadUrl
+                        if (headerUpdateLabel != null && headerUpdateUrl != null) {
                             com.jk.mediaplayer.ui.common.HeaderUpdateNotice(
-                                label = "App update available",
-                                downloadUrl = appUpdate.downloadUrl,
+                                label = headerUpdateLabel,
+                                downloadUrl = headerUpdateUrl,
                                 isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f,
                                 blinkGate = com.jk.mediaplayer.data.AppUpdateChecker.hasPlayedVideoHeaderBlink
                             )

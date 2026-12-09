@@ -117,23 +117,39 @@ object AppUpdateChecker {
      */
     suspend fun checkExtensionUpdateWithBanner(
         context: Context,
-        prefsManager: PreferencesManager
+        prefsManager: PreferencesManager,
+        appTarget: String = "music"
     ): ExtensionUpdateBanner? {
-        val enabled = MusicExtensionManager.getEnabledExtensions(context)
-        if (enabled.isEmpty()) {
+        val enabledMusic = if (appTarget.equals("music", ignoreCase = true)) {
+            MusicExtensionManager.getEnabledExtensions(context)
+        } else {
+            emptyList()
+        }
+        val enabledServer = com.jk.mediaplayer.extensions.ServerExtensionManager
+            .getEnabledServerExtensions(context)
+
+        if (enabledMusic.isEmpty() && enabledServer.isEmpty()) {
             _availableExtUpdate.value = null
             return null
         }
         val cached = prefsManager.getCachedExtensionUpdate()
         if (cached != null) {
-            val installed = enabled.firstOrNull { it.authority == cached.authority }
-            if (installed != null && cached.latestVersionCode > installed.versionCode) {
+            val installedMusic = enabledMusic.firstOrNull { it.authority == cached.authority }
+            val installedServer = enabledServer.firstOrNull { it.authority == cached.authority }
+            val installedVerCode = installedMusic?.versionCode ?: installedServer?.versionCode
+            val installedVerName = installedMusic?.versionName ?: installedServer?.versionName
+            if (installedVerCode != null && installedVerName != null && cached.latestVersionCode > installedVerCode) {
                 _availableExtUpdate.value = cached.copy(
-                    currentVersion = normalizeDisplayVersion(installed.versionName)
+                    currentVersion = normalizeDisplayVersion(installedVerName)
                 )
-            } else {
-                prefsManager.saveCachedExtensionUpdate(null)
-                _availableExtUpdate.value = null
+            } else if (appTarget.equals("music", ignoreCase = true) || installedServer != null) {
+                // Only clear cached update if it belongs to a target we checked
+                val belongsToMusicOnly = MusicExtensionManager.discoverExtensions(context)
+                    .any { it.authority == cached.authority }
+                if (!belongsToMusicOnly || appTarget.equals("music", ignoreCase = true)) {
+                    prefsManager.saveCachedExtensionUpdate(null)
+                    _availableExtUpdate.value = null
+                }
             }
         }
         if (checkedExtThisSession.compareAndSet(false, true)) {
@@ -141,7 +157,7 @@ object AppUpdateChecker {
             if (shouldFetch) {
                 var found: ExtensionUpdateBanner? = null
                 var anyChecked = false
-                for (ext in enabled) {
+                for (ext in enabledMusic) {
                     if (ext.updateUrl.isNullOrBlank()) continue
                     anyChecked = true
                     val upd = MusicExtensionManager.checkForExtensionUpdate(context, ext)
@@ -156,6 +172,25 @@ object AppUpdateChecker {
                             changelog = upd.changelog
                         )
                         break
+                    }
+                }
+                if (found == null) {
+                    for (ext in enabledServer) {
+                        anyChecked = true
+                        val upd = com.jk.mediaplayer.extensions.ExtensionCatalog
+                            .checkForServerExtensionUpdate(ext)
+                        if (upd != null) {
+                            found = ExtensionUpdateBanner(
+                                authority = ext.authority,
+                                extensionName = ext.name,
+                                currentVersion = normalizeDisplayVersion(ext.versionName),
+                                latestVersion = normalizeDisplayVersion(upd.latestVersion),
+                                latestVersionCode = upd.latestVersionCode,
+                                downloadUrl = upd.apkUrl,
+                                changelog = upd.changelog
+                            )
+                            break
+                        }
                     }
                 }
                 if (anyChecked) {
@@ -177,9 +212,13 @@ object AppUpdateChecker {
     /** Hides extension update banner immediately if its extension is disabled or already updated. */
     fun syncExtensionUpdateVisibility(context: Context) {
         val current = _availableExtUpdate.value ?: return
-        val installed = MusicExtensionManager.getEnabledExtensions(context)
+        val installedMusic = MusicExtensionManager.getEnabledExtensions(context)
             .firstOrNull { it.authority == current.authority }
-        if (installed == null || installed.versionCode >= current.latestVersionCode) {
+        val installedServer = com.jk.mediaplayer.extensions.ServerExtensionManager
+            .getEnabledServerExtensions(context)
+            .firstOrNull { it.authority == current.authority }
+        val verCode = installedMusic?.versionCode ?: installedServer?.versionCode
+        if (verCode == null || verCode >= current.latestVersionCode) {
             _availableExtUpdate.value = null
         }
     }
