@@ -304,7 +304,7 @@ fun ServerExtensionSection(
                                         text = mdnsUrl,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = accentColor,
+                                        color = textPrimary,
                                         fontFamily = FontFamily.Monospace
                                     )
                                 }

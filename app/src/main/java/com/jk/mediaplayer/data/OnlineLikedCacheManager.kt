@@ -1,12 +1,16 @@
 package com.jk.mediaplayer.data
 
 import android.content.Context
+import android.util.Log
 import com.jk.mediaplayer.extensions.MusicExtensionManager
 import com.jk.mediaplayer.model.AudioItem
 import com.jk.mediaplayer.util.NetworkMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
@@ -25,13 +29,18 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object OnlineLikedCacheManager {
 
+    private const val TAG = "OnlineLikedCache"
     private const val DIR_NAME = "online_liked_cache"
     private const val MIN_VALID_BYTES = 16_384L
-    private const val CONNECT_TIMEOUT_MS = 12_000
-    private const val READ_TIMEOUT_MS = 25_000
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 45_000
+    private const val FALLBACK_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlight = ConcurrentHashMap<String, Boolean>()
+    private val _cacheVersion = MutableStateFlow(0)
+    val cacheVersion: StateFlow<Int> = _cacheVersion.asStateFlow()
 
     data class CacheStats(
         val trackCount: Int,
@@ -100,14 +109,45 @@ object OnlineLikedCacheManager {
         }
     }
 
+    fun cacheTrackWithResolvedStream(
+        context: Context,
+        trackPath: String,
+        streamUrl: String,
+        fallbackUrl: String?,
+        userAgent: String?
+    ) {
+        if (!MusicExtensionManager.isExtensionPath(trackPath)) return
+        val appCtx = context.applicationContext
+        if (isCached(appCtx, trackPath)) return
+        if (!NetworkMonitor.isOnlineNow(appCtx)) return
+        if (inFlight.putIfAbsent(trackPath, true) != null) return
+
+        val urls = listOfNotNull(
+            streamUrl.takeIf { it.isNotBlank() },
+            fallbackUrl?.takeIf { it.isNotBlank() }
+        )
+        if (urls.isEmpty()) {
+            inFlight.remove(trackPath)
+            return
+        }
+        scope.launch {
+            try {
+                downloadFromUrls(appCtx, trackPath, urls, userAgent)
+            } finally {
+                inFlight.remove(trackPath)
+            }
+        }
+    }
+
     fun deleteCachedTrack(context: Context, trackPath: String) {
         if (!MusicExtensionManager.isExtensionPath(trackPath)) return
         val appCtx = context.applicationContext
         val key = keyForPath(trackPath)
         val dir = cacheDir(appCtx)
         try {
-            File(dir, "$key.audio").delete()
+            val deleted = File(dir, "$key.audio").delete()
             File(dir, "$key.tmp").delete()
+            if (deleted) _cacheVersion.value++
         } catch (_: Throwable) {
         }
     }
@@ -123,68 +163,96 @@ object OnlineLikedCacheManager {
         )
     }
 
-    fun clearAllCache(context: Context): Int {
+    fun clearAllCache(context: Context): Long {
         val dir = File(context.applicationContext.filesDir, DIR_NAME)
-        if (!dir.exists() || !dir.isDirectory) return 0
-        var removed = 0
+        if (!dir.exists() || !dir.isDirectory) return 0L
+        var freedBytes = 0L
         dir.listFiles()?.forEach { f ->
             if (f.isFile) {
-                val isAudio = f.name.endsWith(".audio")
-                if (f.delete() && isAudio) removed++
+                val len = f.length()
+                if (f.delete()) freedBytes += len
             }
         }
-        return removed
+        _cacheVersion.value++
+        return freedBytes
     }
 
     private suspend fun downloadTrackBlocking(context: Context, trackPath: String) {
-        val resolved = MusicExtensionManager.resolveStream(context, trackPath) ?: return
+        val resolved = MusicExtensionManager.resolveStream(context, trackPath)
+        if (resolved == null) {
+            Log.w(TAG, "resolveStream returned null for $trackPath")
+            return
+        }
         val urlsToTry = listOfNotNull(
             resolved.streamUrl.takeIf { it.isNotBlank() },
             resolved.fallbackUrl?.takeIf { it.isNotBlank() }
         )
+        downloadFromUrls(context, trackPath, urlsToTry, resolved.userAgent)
+    }
+
+    private fun downloadFromUrls(
+        context: Context,
+        trackPath: String,
+        urlsToTry: List<String>,
+        userAgent: String?
+    ) {
         val key = keyForPath(trackPath)
         val dir = cacheDir(context)
         val target = File(dir, "$key.audio")
         val tmp = File(dir, "$key.tmp")
+        val ua = userAgent?.takeIf { it.isNotBlank() } ?: FALLBACK_USER_AGENT
 
         for (streamUrl in urlsToTry) {
-            var conn: HttpURLConnection? = null
-            try {
-                if (tmp.exists()) tmp.delete()
-                conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    instanceFollowRedirects = true
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    resolved.userAgent?.takeIf { it.isNotBlank() }?.let {
-                        setRequestProperty("User-Agent", it)
-                    }
-                }
-                if (conn.responseCode !in 200..299) continue
-                var written = 0L
-                conn.inputStream.use { input ->
-                    FileOutputStream(tmp).use { output ->
-                        val buf = ByteArray(16_384)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            output.write(buf, 0, n)
-                            written += n
+            // Try with Range: bytes=0- first (avoids YouTube/googlevideo throttling), then plain GET fallback
+            for (useRange in listOf(true, false)) {
+                var conn: HttpURLConnection? = null
+                try {
+                    if (tmp.exists()) tmp.delete()
+                    conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = true
+                        connectTimeout = CONNECT_TIMEOUT_MS
+                        readTimeout = READ_TIMEOUT_MS
+                        setRequestProperty("User-Agent", ua)
+                        setRequestProperty("Accept", "*/*")
+                        setRequestProperty("Accept-Encoding", "identity")
+                        if (useRange) {
+                            setRequestProperty("Range", "bytes=0-")
                         }
-                        output.flush()
                     }
-                }
-                if (written >= MIN_VALID_BYTES) {
-                    if (target.exists()) target.delete()
-                    if (tmp.renameTo(target)) {
-                        return
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        Log.w(TAG, "HTTP $code (range=$useRange) caching $trackPath")
+                        continue
                     }
+                    var written = 0L
+                    conn.inputStream.use { input ->
+                        FileOutputStream(tmp).use { output ->
+                            val buf = ByteArray(32_768)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                written += n
+                            }
+                            output.flush()
+                        }
+                    }
+                    if (written >= MIN_VALID_BYTES) {
+                        if (target.exists()) target.delete()
+                        if (tmp.renameTo(target)) {
+                            _cacheVersion.value++
+                            Log.d(TAG, "Cached $trackPath ($written bytes)")
+                            return
+                        }
+                    }
+                    tmp.delete()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Download error (range=$useRange) for $trackPath: ${t.message}")
+                    try { tmp.delete() } catch (_: Throwable) {}
+                } finally {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
                 }
-                tmp.delete()
-            } catch (_: Throwable) {
-                try { tmp.delete() } catch (_: Throwable) {}
-            } finally {
-                try { conn?.disconnect() } catch (_: Throwable) {}
             }
         }
     }

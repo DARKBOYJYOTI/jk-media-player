@@ -178,6 +178,7 @@ fun ExtensionsPageContent(
             return@LaunchedEffect
         }
         isCheckingUpdates = true
+        val checkStartedAt = System.currentTimeMillis()
         val found = mutableMapOf<String, ExtUpdateInfo>()
         for (item in installedList) {
             if (item.isServer && item.serverRef != null) {
@@ -198,6 +199,12 @@ fun ExtensionsPageContent(
                         changelog = upd.changelog
                     )
                 }
+            }
+        }
+        if (force) {
+            val elapsed = System.currentTimeMillis() - checkStartedAt
+            if (elapsed < 2000L) {
+                kotlinx.coroutines.delay(2000L - elapsed)
             }
         }
         updateMap = found

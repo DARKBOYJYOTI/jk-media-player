@@ -251,6 +251,14 @@ class MainActivity : ComponentActivity() {
             var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
             var availableExtUpdate by remember { mutableStateOf<com.jk.mediaplayer.data.ExtensionUpdateBanner?>(null) }
 
+            val isOnlineMain by com.jk.mediaplayer.util.rememberIsOnline()
+            LaunchedEffect(isOnlineMain) {
+                if (isOnlineMain) {
+                    com.jk.mediaplayer.data.OnlineLikedCacheManager
+                        .syncAllLikedTracksInBackground(this@MainActivity)
+                }
+            }
+
             LaunchedEffect(showOnboarding, hasStoragePermission) {
                 if (!showOnboarding && hasStoragePermission) {
                     availableUpdate = AppUpdateChecker.checkAppUpdateWithBanner(prefsManager)

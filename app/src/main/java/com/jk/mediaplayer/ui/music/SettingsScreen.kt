@@ -118,8 +118,15 @@ fun SettingsScreen(
             com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context).isNotEmpty()
         )
     }
+    val onlineLikedCacheVersion by com.jk.mediaplayer.data.OnlineLikedCacheManager.cacheVersion.collectAsState()
     var onlineLikedCacheStats by remember {
         mutableStateOf(com.jk.mediaplayer.data.OnlineLikedCacheManager.getCacheStats(context))
+    }
+    LaunchedEffect(onlineLikedCacheVersion, hasEnabledMusicExt) {
+        onlineLikedCacheStats = com.jk.mediaplayer.data.OnlineLikedCacheManager.getCacheStats(context)
+        if (hasEnabledMusicExt) {
+            com.jk.mediaplayer.data.OnlineLikedCacheManager.syncAllLikedTracksInBackground(context)
+        }
     }
     var showClearOnlineLikedCacheConfirm by remember { mutableStateOf(false) }
 

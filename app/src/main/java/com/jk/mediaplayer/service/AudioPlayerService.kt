@@ -855,14 +855,17 @@ class AudioPlayerService : Service() {
             var nextLocalIndex = -1
             for (offset in 1 until tracks.size) {
                 val idx = (currentIndex + offset) % tracks.size
-                if (!com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(tracks[idx].path)) {
+                val candidatePath = tracks[idx].path
+                if (!com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(candidatePath) ||
+                    com.jk.mediaplayer.data.OnlineLikedCacheManager.isCached(this, candidatePath)
+                ) {
                     nextLocalIndex = idx
                     break
                 }
             }
             consecutiveAutoSkipCount = 0
             if (nextLocalIndex == -1) {
-                com.jk.mediaplayer.ui.common.AppToast.show("No internet — no offline track available in queue")
+                com.jk.mediaplayer.ui.common.AppToast.show("No internet — no offline or cached track available in queue")
                 return false
             }
             com.jk.mediaplayer.ui.common.AppToast.show(toastMessage)
@@ -985,6 +988,17 @@ class AudioPlayerService : Service() {
                     }
                     pendingFallbackUrl = resolved.fallbackUrl
                     pendingFallbackHeaders = headers
+
+                    // If this online song is in Liked Music and not cached yet, cache it using the resolved stream!
+                    if (prefsManager.isFavorite(track.id)) {
+                        com.jk.mediaplayer.data.OnlineLikedCacheManager.cacheTrackWithResolvedStream(
+                            context = this@AudioPlayerService,
+                            trackPath = track.path,
+                            streamUrl = resolved.streamUrl,
+                            fallbackUrl = resolved.fallbackUrl,
+                            userAgent = resolved.userAgent
+                        )
+                    }
 
                     val updatedTrack = track.copy(
                         duration = if (resolved.durationMs > 0L) resolved.durationMs else track.duration,
