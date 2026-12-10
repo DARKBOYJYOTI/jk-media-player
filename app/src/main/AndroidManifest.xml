@@ -67,6 +67,23 @@
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:windowSoftInputMode="adjustResize">
+            <!-- 0. System Default Music App & scheme-less MIME filter (MIUI / HyperOS / Android Default Apps) -->
+            <intent-filter android:label="@string/launcher_music_label" android:icon="@drawable/ic_launcher_music_round">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.APP_MUSIC" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter android:label="@string/launcher_music_label" android:icon="@drawable/ic_launcher_music_round">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+                <data android:mimeType="application/x-ogg" />
+                <data android:mimeType="application/x-flac" />
+                <data android:mimeType="application/flac" />
+            </intent-filter>
+
             <!-- 1. Audio MIME types across storage schemes -->
             <intent-filter android:label="@string/launcher_music_label" android:icon="@drawable/ic_launcher_music_round">
                 <action android:name="android.intent.action.VIEW" />
@@ -74,7 +91,6 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
-                <data android:host="*" />
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="application/ogg" />
                 <data android:mimeType="application/x-ogg" />
@@ -547,6 +563,20 @@
                 <action android:name="com.jk.mediaplayer.action.RESUME_VIDEO_PLAYER" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- 0. Scheme-less Video MIME filter (MIUI / HyperOS / Android Default Video Player) -->
+            <intent-filter android:label="@string/launcher_video_label" android:icon="@drawable/ic_launcher_video_round">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="application/mp4" />
+                <data android:mimeType="application/mkv" />
+                <data android:mimeType="application/x-matroska" />
+                <data android:mimeType="application/x-mpegurl" />
+                <data android:mimeType="application/vnd.apple.mpegurl" />
+                <data android:mimeType="application/dash+xml" />
+            </intent-filter>
+
             <!-- 1. Video MIME types across local storage schemes -->
             <intent-filter android:label="@string/launcher_video_label" android:icon="@drawable/ic_launcher_video_round">
                 <action android:name="android.intent.action.VIEW" />
@@ -554,7 +584,6 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
-                <data android:host="*" />
                 <data android:mimeType="video/*" />
                 <data android:mimeType="application/x-mpegurl" />
                 <data android:mimeType="application/vnd.apple.mpegurl" />

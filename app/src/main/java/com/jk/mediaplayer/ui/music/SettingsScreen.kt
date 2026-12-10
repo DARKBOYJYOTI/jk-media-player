@@ -113,11 +113,24 @@ fun SettingsScreen(
             com.jk.mediaplayer.extensions.ServerExtensionManager.getEnabledServerExtensions(context).isNotEmpty()
         )
     }
+    var hasEnabledMusicExt by remember {
+        mutableStateOf(
+            com.jk.mediaplayer.extensions.MusicExtensionManager.getEnabledExtensions(context).isNotEmpty()
+        )
+    }
+    var onlineLikedCacheStats by remember {
+        mutableStateOf(com.jk.mediaplayer.data.OnlineLikedCacheManager.getCacheStats(context))
+    }
+    var showClearOnlineLikedCacheConfirm by remember { mutableStateOf(false) }
+
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 hasEnabledServerExt = com.jk.mediaplayer.extensions.ServerExtensionManager
                     .getEnabledServerExtensions(context).isNotEmpty()
+                hasEnabledMusicExt = com.jk.mediaplayer.extensions.MusicExtensionManager
+                    .getEnabledExtensions(context).isNotEmpty()
+                onlineLikedCacheStats = com.jk.mediaplayer.data.OnlineLikedCacheManager.getCacheStats(context)
                 if (!hasEnabledServerExt && settingsCategory == "MEDIA SERVER") {
                     settingsCategory = null
                 }
@@ -413,6 +426,32 @@ fun SettingsScreen(
                         textSecondary = textSecondary,
                         onClick = { showClearCacheConfirm = true }
                     )
+                    if (hasEnabledMusicExt) {
+                        Spacer(Modifier.height(9.dp))
+                        val cachedMb = onlineLikedCacheStats.totalBytes / (1024.0 * 1024.0)
+                        val onlineCacheSubtitle = if (onlineLikedCacheStats.trackCount > 0) {
+                            String.format(
+                                java.util.Locale.US,
+                                "%d liked online song%s cached offline (%.1f MB)",
+                                onlineLikedCacheStats.trackCount,
+                                if (onlineLikedCacheStats.trackCount == 1) "" else "s",
+                                cachedMb
+                            )
+                        } else {
+                            "No liked online songs cached offline yet"
+                        }
+                        SettingsQuickAction(
+                            title = "Clear Online Liked Cache",
+                            subtitle = onlineCacheSubtitle,
+                            icon = Icons.Default.DeleteSweep,
+                            isDark = isDark,
+                            cardBg = cardBg,
+                            cardBorder = cardBorder,
+                            textPrimary = textPrimary,
+                            textSecondary = textSecondary,
+                            onClick = { showClearOnlineLikedCacheConfirm = true }
+                        )
+                    }
                 } else when (activeCategory) {
                     "APPEARANCE" -> {
                         SettingsGroup(cardBg, cardBorder) {
@@ -539,6 +578,10 @@ fun SettingsScreen(
                             onExtensionsChanged = {
                                 hasEnabledServerExt = com.jk.mediaplayer.extensions.ServerExtensionManager
                                     .getEnabledServerExtensions(context).isNotEmpty()
+                                hasEnabledMusicExt = com.jk.mediaplayer.extensions.MusicExtensionManager
+                                    .getEnabledExtensions(context).isNotEmpty()
+                                onlineLikedCacheStats = com.jk.mediaplayer.data.OnlineLikedCacheManager
+                                    .getCacheStats(context)
                             }
                         )
                     }
@@ -699,7 +742,7 @@ fun SettingsScreen(
                 AlertDialog(
                     onDismissRequest = { showClearCacheConfirm = false },
                     title = { Text("Clear temporary storage?") },
-                    text = { Text("This removes cached artwork, lyrics and thumbnails. Your music files and settings stay safe.") },
+                    text = { Text("This removes cached artwork, lyrics and thumbnails. Your music files, offline liked online songs, and settings stay safe.") },
                     confirmButton = {
                         TextButton(onClick = {
                             showClearCacheConfirm = false
@@ -719,6 +762,49 @@ fun SettingsScreen(
                     },
                     dismissButton = {
                         TextButton(onClick = { showClearCacheConfirm = false }) { Text("Cancel", color = textSecondary) }
+                    }
+                )
+            }
+            if (showClearOnlineLikedCacheConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showClearOnlineLikedCacheConfirm = false },
+                    title = { Text("Clear online liked cache?") },
+                    text = {
+                        val mb = onlineLikedCacheStats.totalBytes / (1024.0 * 1024.0)
+                        val detail = if (onlineLikedCacheStats.trackCount > 0) {
+                            String.format(
+                                java.util.Locale.US,
+                                "This removes %d cached offline online song%s (%.1f MB). Your Liked Music list stays untouched and can re-cache when online.",
+                                onlineLikedCacheStats.trackCount,
+                                if (onlineLikedCacheStats.trackCount == 1) "" else "s",
+                                mb
+                            )
+                        } else {
+                            "No liked online songs are currently cached offline."
+                        }
+                        Text(detail)
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showClearOnlineLikedCacheConfirm = false
+                            settingsScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val freedBytes = com.jk.mediaplayer.data.OnlineLikedCacheManager.clearAllCache(context)
+                                val updatedStats = com.jk.mediaplayer.data.OnlineLikedCacheManager.getCacheStats(context)
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    onlineLikedCacheStats = updatedStats
+                                    val mb = freedBytes / (1024.0 * 1024.0)
+                                    val msg = if (mb >= 0.1) {
+                                        String.format(java.util.Locale.US, "Cleared %.1f MB of online liked cache", mb)
+                                    } else {
+                                        "Online liked cache cleared"
+                                    }
+                                    AppToast.show(msg)
+                                }
+                            }
+                        }) { Text("Clear", color = MusicRed) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearOnlineLikedCacheConfirm = false }) { Text("Cancel", color = textSecondary) }
                     }
                 )
             }

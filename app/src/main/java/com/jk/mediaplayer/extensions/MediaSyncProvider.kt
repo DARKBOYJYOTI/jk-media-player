@@ -104,6 +104,7 @@ class MediaSyncProvider : ContentProvider() {
                     put("trackId", session.trackId)
                     put("index", session.index)
                     put("source", session.source)
+                    put("updatedAt", session.updatedAt)
                     val pIds = JSONArray()
                     session.playlistIds.forEach { pIds.put(it) }
                     put("playlistIds", pIds)
@@ -204,6 +205,7 @@ class MediaSyncProvider : ContentProvider() {
             source = source,
             remoteTracks = remotes
         )
+        com.jk.mediaplayer.service.AudioPlayerService.syncSessionFromExternal()
         return Bundle().apply { putBoolean("ok", true) }
     }
 

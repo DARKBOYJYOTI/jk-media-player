@@ -369,6 +369,7 @@ class AudioPlayerService : Service() {
         }
 
         restoreLastSession()
+        com.jk.mediaplayer.data.OnlineLikedCacheManager.syncAllLikedTracksInBackground(this)
 
         // PlaybackState is a snapshot, so the QS / lock screen seek bar only stays accurate while
         // the service republishes the live position. One tick per second is enough for the system
@@ -418,6 +419,44 @@ class AudioPlayerService : Service() {
                 _currentTrack.value = track
                 updatePlaybackState(false)
                 showNotification(track, false)
+            }
+        }
+    }
+
+    /**
+     * Live two-way sync from JK Media Server Web UI: updates the phone's Now Playing track
+     * and queue in paused state whenever the phone isn't actively playing locally, so Desktop
+     * and Mobile stay in sync without double-playing audio on both speakers.
+     */
+    private fun applyExternalSyncedSession() {
+        scope.launch(Dispatchers.IO) {
+            val session = prefsManager.getPlaybackSession() ?: return@launch
+            val library = MediaScanner.cachedMusic ?: MediaScanner.scanMusic(this@AudioPlayerService)
+            val enabledAuthorities = com.jk.mediaplayer.extensions.MusicExtensionManager
+                .getEnabledExtensions(this@AudioPlayerService)
+                .mapTo(HashSet()) { it.authority }
+            val byId = HashMap<Long, AudioItem>(library.size + session.remoteTracks.size)
+            for (item in library) byId[item.id] = item
+            for ((id, remote) in session.remoteTracks) {
+                val authority = com.jk.mediaplayer.extensions.MusicExtensionManager
+                    .parseExtensionPath(remote.path)?.first
+                if (authority != null && authority in enabledAuthorities) {
+                    byId[id] = remote
+                }
+            }
+            val restoredQueue = session.playlistIds.mapNotNull { byId[it] }
+            val track = byId[session.trackId] ?: restoredQueue.firstOrNull() ?: return@launch
+            val queue = if (restoredQueue.any { it.id == track.id }) restoredQueue else listOf(track)
+            withContext(Dispatchers.Main) {
+                if (playerController?.isPlaying?.value == true) return@withContext
+                if (_currentTrack.value?.id == track.id && _playlist.value.size == queue.size) return@withContext
+                _playlist.value = queue
+                currentIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                if (session.source.isNotBlank()) _playbackSource.value = session.source
+                _currentTrack.value = track
+                playerController?.resetProgress()
+                updatePlaybackState(false, customPosition = 0L)
+                updateTrackMetadataAndNotification(track, false)
             }
         }
     }
@@ -887,6 +926,33 @@ class AudioPlayerService : Service() {
             // Stop previous track immediately so old audio never keeps playing while resolving.
             playerController?.stop()
             clearLoadingSpinner()
+
+            // Offline-first playback for cached Liked online songs (works 100% offline!)
+            val cachedOfflineFile = com.jk.mediaplayer.data.OnlineLikedCacheManager
+                .getCachedFile(this, track.path)
+            if (cachedOfflineFile != null && !com.jk.mediaplayer.party.PlayPartyManager.hasConnectedGuests()) {
+                pendingFallbackUrl = null
+                pendingFallbackHeaders = emptyMap()
+                updatePlaybackState(isPlaying = true, customPosition = 0L, buffering = false)
+                updateTrackMetadataAndNotification(track, isPlaying = true)
+                playerController?.playMedia(
+                    cachedOfflineFile.absolutePath,
+                    Uri.fromFile(cachedOfflineFile),
+                    audioOnly = true
+                )
+                com.jk.mediaplayer.extensions.MusicExtensionManager.parseExtensionPath(track.path)
+                    ?.second
+                    ?.let { remoteId ->
+                        prefsManager.recordExtensionTrackPlayed(remoteId)
+                        prefsManager.recordOnlinePlay(track)
+                        prefsManager.recordRemoteTrackPlayed(track)
+                    }
+                if (com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this)) {
+                    maybePopulateExtensionRadioQueue(track)
+                }
+                return
+            }
+
             if (!com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this)) {
                 if (tryAutoSkipUnplayableTrack("No internet — skipped online track", offlineSkip = true)) {
                     return
@@ -2049,6 +2115,10 @@ class AudioPlayerService : Service() {
         @Volatile
         var instance: AudioPlayerService? = null
             private set
+
+        fun syncSessionFromExternal() {
+            instance?.applyExternalSyncedSession()
+        }
 
         const val ACTION_TOGGLE = "com.jk.mediaplayer.ACTION_TOGGLE"
         const val ACTION_NEXT = "com.jk.mediaplayer.ACTION_NEXT"

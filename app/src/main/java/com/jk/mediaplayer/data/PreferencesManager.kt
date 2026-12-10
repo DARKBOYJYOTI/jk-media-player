@@ -439,11 +439,17 @@ class PreferencesManager(context: Context) {
         val idStr = track.id.toString()
         val isFav = if (current.contains(idStr)) {
             current.remove(idStr)
-            if (track.isRemoteTrack) removeLikedRemoteTrack(track.id)
+            if (track.isRemoteTrack) {
+                removeLikedRemoteTrack(track.id)
+                OnlineLikedCacheManager.deleteCachedTrack(appContext, track.path)
+            }
             false
         } else {
             current.add(idStr)
-            if (track.isRemoteTrack) saveLikedRemoteTrack(track)
+            if (track.isRemoteTrack) {
+                saveLikedRemoteTrack(track)
+                OnlineLikedCacheManager.cacheTrackInBackground(appContext, track)
+            }
             true
         }
         prefs.edit().putStringSet("favorite_tracks", current).apply()
@@ -1239,6 +1245,7 @@ fun clearMetadataCache() {
             .putInt("playback_index", index)
             .putString("playback_source", source)
             .putString("playback_remote_tracks_json", remoteJson)
+            .putLong("playback_updated_at", System.currentTimeMillis())
             .apply()
     }
 
@@ -1281,7 +1288,8 @@ fun clearMetadataCache() {
             playlistIds = ids,
             index = prefs.getInt("playback_index", 0),
             source = prefs.getString("playback_source", "All Songs") ?: "All Songs",
-            remoteTracks = remoteMap
+            remoteTracks = remoteMap,
+            updatedAt = prefs.getLong("playback_updated_at", 0L)
         )
     }
 
@@ -1597,6 +1605,7 @@ data class PlaybackSession(
     val playlistIds: List<Long>,
     val index: Int,
     val source: String,
-    val remoteTracks: Map<Long, com.jk.mediaplayer.model.AudioItem> = emptyMap()
+    val remoteTracks: Map<Long, com.jk.mediaplayer.model.AudioItem> = emptyMap(),
+    val updatedAt: Long = 0L
 )
 
