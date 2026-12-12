@@ -428,6 +428,8 @@ class AudioPlayerService : Service() {
      * and queue in paused state whenever the phone isn't actively playing locally, so Desktop
      * and Mobile stay in sync without double-playing audio on both speakers.
      */
+    @Volatile private var pendingSyncedTrackReload = false
+
     private fun applyExternalSyncedSession() {
         scope.launch(Dispatchers.IO) {
             val session = prefsManager.getPlaybackSession() ?: return@launch
@@ -449,11 +451,16 @@ class AudioPlayerService : Service() {
             val queue = if (restoredQueue.any { it.id == track.id }) restoredQueue else listOf(track)
             withContext(Dispatchers.Main) {
                 if (playerController?.isPlaying?.value == true) return@withContext
-                if (_currentTrack.value?.id == track.id && _playlist.value.size == queue.size) return@withContext
+                if (_currentTrack.value?.id == track.id && _playlist.value.size == queue.size && !pendingSyncedTrackReload) {
+                    return@withContext
+                }
+                // Stop any previously loaded media so pressing Play loads the synced track instead of resuming the old one.
+                playerController?.stop()
                 _playlist.value = queue
                 currentIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                 if (session.source.isNotBlank()) _playbackSource.value = session.source
                 _currentTrack.value = track
+                pendingSyncedTrackReload = true
                 playerController?.resetProgress()
                 updatePlaybackState(false, customPosition = 0L)
                 updateTrackMetadataAndNotification(track, false)
@@ -517,6 +524,11 @@ class AudioPlayerService : Service() {
                 override fun onPlay() {
                     if (playerController?.isPlaying?.value == true) return
                     resumeOnFocusGain = false
+                    if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+                        pendingSyncedTrackReload = false
+                        playCurrent()
+                        return
+                    }
                     lastPlayStartTime = System.currentTimeMillis()
                     requestAudioFocus()
                     playerController?.play()
@@ -890,6 +902,8 @@ class AudioPlayerService : Service() {
 
     private fun playCurrent() {
         acquireWakeLock()
+        pendingSyncedTrackReload = false
+        com.jk.mediaplayer.data.OnlineLikedCacheManager.onUserPlaybackStarted()
         val tracks = _playlist.value
         if (tracks.isEmpty() || currentIndex !in tracks.indices) return
         val track = tracks[currentIndex]
@@ -968,10 +982,15 @@ class AudioPlayerService : Service() {
             updatePlaybackState(isPlaying = false, customPosition = 0L, buffering = false)
             updateTrackMetadataAndNotification(track, isPlaying = false)
             extensionResolveJob = scope.launch(Dispatchers.IO) {
-                val resolved = com.jk.mediaplayer.extensions.MusicExtensionManager.resolveStream(
-                    this@AudioPlayerService,
-                    track.path
-                )
+                com.jk.mediaplayer.data.OnlineLikedCacheManager.onOnlineStreamResolving(true)
+                val resolved = try {
+                    com.jk.mediaplayer.extensions.MusicExtensionManager.resolveStream(
+                        this@AudioPlayerService,
+                        track.path
+                    )
+                } finally {
+                    com.jk.mediaplayer.data.OnlineLikedCacheManager.onOnlineStreamResolving(false)
+                }
                 withContext(Dispatchers.Main) {
                     if (_currentTrack.value?.id != track.id) return@withContext
                     if (resolved == null) {
@@ -1853,8 +1872,9 @@ class AudioPlayerService : Service() {
     fun togglePlayPause() {
         // A direct user command supersedes any automatic focus-gain resume, including pause.
         resumeOnFocusGain = false
-        // Restored session: the track is shown in the mini player but no media was ever loaded.
-        if (playerController?.mediaPlayer?.media == null && _currentTrack.value != null) {
+        // Restored or web-synced session: load the active track instead of resuming stale media.
+        if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+            pendingSyncedTrackReload = false
             playCurrent()
             return
         }

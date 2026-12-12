@@ -124,9 +124,6 @@ fun SettingsScreen(
     }
     LaunchedEffect(onlineLikedCacheVersion, hasEnabledMusicExt) {
         onlineLikedCacheStats = com.jk.mediaplayer.data.OnlineLikedCacheManager.getCacheStats(context)
-        if (hasEnabledMusicExt) {
-            com.jk.mediaplayer.data.OnlineLikedCacheManager.syncAllLikedTracksInBackground(context)
-        }
     }
     var showClearOnlineLikedCacheConfirm by remember { mutableStateOf(false) }
 

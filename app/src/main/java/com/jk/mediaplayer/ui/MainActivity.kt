@@ -255,7 +255,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(isOnlineMain) {
                 if (isOnlineMain) {
                     com.jk.mediaplayer.data.OnlineLikedCacheManager
-                        .syncAllLikedTracksInBackground(this@MainActivity)
+                        .scheduleIdleSync(this@MainActivity, initialDelayMs = 20_000L)
                 }
             }
 

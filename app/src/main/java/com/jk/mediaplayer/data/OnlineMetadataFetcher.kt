@@ -207,11 +207,23 @@ object OnlineMetadataFetcher {
         return false
     }
 
+    private fun isValidCachedImageRef(value: String?): Boolean {
+        if (value.isNullOrBlank() || value.equals("NONE", ignoreCase = true)) return false
+        if (value.startsWith("/")) {
+            val f = java.io.File(value)
+            return f.exists() && f.length() > 0L
+        }
+        return true
+    }
+
     fun getCachedArtistImageUrl(context: Context?, artist: String): String? {
         val cleanArtist = cleanArtistName(artist)
         if (cleanArtist.isBlank()) return null
 
-        artistImageMemoryCache.get(cleanArtist)?.let { return it }
+        artistImageMemoryCache.get(cleanArtist)?.let { cachedMem ->
+            if (isValidCachedImageRef(cachedMem)) return cachedMem
+            artistImageMemoryCache.remove(cleanArtist)
+        }
         if (negativeArtist.contains(cleanArtist)) return null
 
         if (context != null) {
@@ -222,12 +234,13 @@ object OnlineMetadataFetcher {
                 return path
             }
             val prefs = PreferencesManager(context)
-            prefs.getArtistImageUrl(cleanArtist)?.let {
-                artistImageMemoryCache.put(cleanArtist, it)
-                return it
+            prefs.getArtistImageUrl(cleanArtist)?.let { saved ->
+                if (isValidCachedImageRef(saved)) {
+                    artistImageMemoryCache.put(cleanArtist, saved)
+                    return saved
+                }
             }
-            // A cache miss is not a negative result: do not poison the lookup, otherwise the
-            // on-demand fetch below can never run.
+            // A cache miss or evicted cache file is NOT a negative result.
         }
         return null
     }
@@ -572,20 +585,27 @@ object OnlineMetadataFetcher {
             }
         }
 
-        // Check memory cache
-        artistImageMemoryCache.get(cleanArtist)?.let { return@withContext it }
+        // Check memory cache (skip evicted local cache paths)
+        artistImageMemoryCache.get(cleanArtist)?.let { cachedMem ->
+            if (isValidCachedImageRef(cachedMem)) return@withContext cachedMem
+            artistImageMemoryCache.remove(cleanArtist)
+        }
 
-        // Persistent cache: a saved file path is authoritative. A bare "checked, no image"
-        // marker is ignored so a previously failed lookup can succeed on a later run.
+        // Persistent cache: only accept existing local files or real remote URLs (never dead cacheDir paths or "NONE").
         if (context != null) {
             val cached = PreferencesManager(context).getArtistImageUrl(cleanArtist)
-            if (cached != null) {
-                artistImageMemoryCache.put(cleanArtist, cached)
+            if (isValidCachedImageRef(cached)) {
+                artistImageMemoryCache.put(cleanArtist, cached!!)
                 return@withContext cached
             }
         }
 
         if (negativeArtist.contains(cleanArtist)) {
+            return@withContext null
+        }
+
+        // If device is offline, return cleanly without poisoning negativeArtist cache.
+        if (context != null && !com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(context)) {
             return@withContext null
         }
 
@@ -600,7 +620,10 @@ object OnlineMetadataFetcher {
                     return@withPermit path
                 }
             }
-            artistImageMemoryCache.get(cleanArtist)?.let { return@withPermit it }
+            artistImageMemoryCache.get(cleanArtist)?.let { cachedMem ->
+                if (isValidCachedImageRef(cachedMem)) return@withPermit cachedMem
+                artistImageMemoryCache.remove(cleanArtist)
+            }
             if (negativeArtist.contains(cleanArtist)) return@withPermit null
 
             try {
@@ -664,10 +687,10 @@ object OnlineMetadataFetcher {
                     }
                 }
 
-                // If not found, persist "NONE" so we never re-query network again!
-                negativeArtist.add(cleanArtist)
-                if (context != null) {
-                    PreferencesManager(context).saveArtistImageUrl(cleanArtist, "NONE")
+                // Only cache negative result in memory when we actually got a real API response
+                // (never when offline or when network failed, and never persist "NONE" permanently).
+                if (response != null || itunesRes != null) {
+                    negativeArtist.add(cleanArtist)
                 }
             } catch (e: Exception) {
                 // Network failures must stay retryable: never persist a permanent "NONE" here.
