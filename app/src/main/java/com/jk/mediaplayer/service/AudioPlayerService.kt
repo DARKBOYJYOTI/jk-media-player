@@ -369,7 +369,7 @@ class AudioPlayerService : Service() {
         }
 
         restoreLastSession()
-        com.jk.mediaplayer.data.OnlineLikedCacheManager.syncAllLikedTracksInBackground(this)
+        com.jk.mediaplayer.data.OnlineLikedCacheManager.scheduleIdleSync(this, initialDelayMs = 25_000L)
 
         // PlaybackState is a snapshot, so the QS / lock screen seek bar only stays accurate while
         // the service republishes the live position. One tick per second is enough for the system
