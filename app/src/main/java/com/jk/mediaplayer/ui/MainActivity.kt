@@ -259,6 +259,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val mainLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            DisposableEffect(mainLifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        AppUpdateChecker.syncExtensionUpdateVisibility(this@MainActivity, prefsManager)
+                        if (AppUpdateChecker.availableExtUpdate.value == null) {
+                            availableExtUpdate = null
+                        }
+                    }
+                }
+                mainLifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { mainLifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+
             LaunchedEffect(showOnboarding, hasStoragePermission) {
                 if (!showOnboarding && hasStoragePermission) {
                     availableUpdate = AppUpdateChecker.checkAppUpdateWithBanner(prefsManager)

@@ -235,7 +235,7 @@ fun VideoFoldersScreen(
                             letterSpacing = (-0.5).sp
                         )
                         val headerAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
-                        val headerExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableExtUpdate.collectAsState()
+                        val headerExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableVideoExtUpdate.collectAsState()
                         val headerUpdateLabel = when {
                             headerAppUpdate != null -> "App update available"
                             headerExtUpdate != null -> "Ext. update available"

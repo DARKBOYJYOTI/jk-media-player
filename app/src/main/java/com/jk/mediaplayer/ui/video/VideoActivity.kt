@@ -132,6 +132,20 @@ class VideoActivity : ComponentActivity() {
             var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
             var availableExtUpdate by remember { mutableStateOf<com.jk.mediaplayer.data.ExtensionUpdateBanner?>(null) }
 
+            val videoLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            DisposableEffect(videoLifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        AppUpdateChecker.syncExtensionUpdateVisibility(this@VideoActivity, prefsManager)
+                        if (AppUpdateChecker.availableVideoExtUpdate.value == null) {
+                            availableExtUpdate = null
+                        }
+                    }
+                }
+                videoLifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { videoLifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+
             LaunchedEffect(showOnboarding, hasStoragePermission) {
                 if (!showOnboarding && hasStoragePermission) {
                     availableUpdate = AppUpdateChecker.checkAppUpdateWithBanner(prefsManager)

@@ -154,6 +154,7 @@ fun ExtensionsPageContent(
                 isOnline = NetworkMonitor.isOnlineNow(context)
                 val fresh = loadInstalled()
                 installedList = fresh
+                AppUpdateChecker.syncExtensionUpdateVisibility(context)
                 onExtensionsChanged()
                 scope.launch {
                     val pkgs = fresh.map { it.packageName }.toSet()
@@ -210,6 +211,11 @@ fun ExtensionsPageContent(
         updateMap = found
         hasCheckedUpdates = true
         isCheckingUpdates = false
+        if (found.isEmpty()) {
+            AppUpdateChecker.clearTargetExtensionBanner(context, appTarget)
+        } else {
+            AppUpdateChecker.syncExtensionUpdateVisibility(context)
+        }
         if (checkNonce > 0) {
             if (found.isEmpty()) {
                 AppToast.show("All extensions are up to date")

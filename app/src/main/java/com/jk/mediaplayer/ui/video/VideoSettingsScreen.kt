@@ -281,7 +281,7 @@ fun VideoSettingsScreen(
                                         )
                                     }
                                     val settingsAppUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableAppUpdate.collectAsState()
-                                    val settingsExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableExtUpdate.collectAsState()
+                                    val settingsExtUpdate by com.jk.mediaplayer.data.AppUpdateChecker.availableVideoExtUpdate.collectAsState()
                                     val settingsUpdateLabel = when {
                                         settingsAppUpdate != null -> "App update available"
                                         settingsExtUpdate != null -> "Ext. update available"
