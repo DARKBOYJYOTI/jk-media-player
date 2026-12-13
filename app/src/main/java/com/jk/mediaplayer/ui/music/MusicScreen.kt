@@ -2011,13 +2011,18 @@ fun HomeSectionView(
                     state = quickPickPagerState,
                     pagerSnapDistance = PagerSnapDistance.atMost(1)
                 )
+                val quickPickContentPadding = if (quickPickChunks.size > 1) {
+                    PaddingValues(start = 14.dp, end = 48.dp)
+                } else {
+                    PaddingValues(horizontal = 14.dp)
+                }
                 HorizontalPager(
                     state = quickPickPagerState,
                     beyondViewportPageCount = 1,
                     flingBehavior = quickPickFling,
                     verticalAlignment = Alignment.Top,
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    pageSpacing = 16.dp,
+                    contentPadding = quickPickContentPadding,
+                    pageSpacing = 12.dp,
                     key = { pageIndex -> "quickpick_${refreshSeed}_$pageIndex" },
                     modifier = Modifier
                         .fillMaxWidth()
