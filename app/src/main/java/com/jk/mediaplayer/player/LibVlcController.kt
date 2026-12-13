@@ -100,6 +100,8 @@ class LibVlcController(
     private var pendingSeekTargetMs: Long? = null
     // Live offline-video scrubbing state (throttled keyframe seeks via setTime(target, fast = true))
     @Volatile private var isScrubbingActive: Boolean = false
+    @Volatile private var isScrubMuted: Boolean = false
+    private var scrubUnmuteJob: Job? = null
     private var lastScrubIssuedRt: Long = 0L
     private var lastScrubTargetMs: Long = -1L
     // Seek latency tracking for Play Party: VLC setTime() is async, audio reappears later.
@@ -177,7 +179,7 @@ class LibVlcController(
                 armFirstFrameWatchdog()
                 val currentVol = mediaPlayer?.volume ?: -1
                 val rampRunning = volumeRampJob?.isActive == true
-                if (!rampRunning && !isPausedAtZeroVolume && currentVol >= 0 && currentVol != lastRequestedVolume) {
+                if (!rampRunning && !isPausedAtZeroVolume && !isScrubMuted && currentVol >= 0 && currentVol != lastRequestedVolume) {
                     // Enforce mute immediately when requested (e.g. silent Play Party warm-up),
                     // otherwise ignore small deltas on the first PCM frame to prevent clicks.
                     if (lastRequestedVolume == 0 || kotlin.math.abs(currentVol - lastRequestedVolume) > 20) {
@@ -766,6 +768,9 @@ class LibVlcController(
         firstTimeChangedSeen = false
         pendingSeekTargetMs = null
         isScrubbingActive = false
+        isScrubMuted = false
+        scrubUnmuteJob?.cancel()
+        scrubUnmuteJob = null
         lastScrubIssuedRt = 0L
         lastScrubTargetMs = -1L
         lastTimeChangedPosMs = -1L
@@ -1360,7 +1365,7 @@ class LibVlcController(
     /** Fast temporary level change (audio focus ducking) that keeps the user's logical volume. */
     fun rampVolume(targetVolume: Int, durationMs: Long = 90L) {
         val player = mediaPlayer ?: return
-        if (pendingPause || isPausedAtZeroVolume) return
+        if (pendingPause || isPausedAtZeroVolume || isScrubMuted) return
         cancelVolumeRamp()
         val target = targetVolume.coerceIn(0, 200)
         val start = currentPlayerVolume(target)
@@ -1434,6 +1439,9 @@ class LibVlcController(
         isPausedAtZeroVolume = false
         pendingSeekTargetMs = null
         isScrubbingActive = false
+        isScrubMuted = false
+        scrubUnmuteJob?.cancel()
+        scrubUnmuteJob = null
         lastScrubIssuedRt = 0L
         lastScrubTargetMs = -1L
         lastTimeChangedPosMs = -1L
@@ -1447,9 +1455,10 @@ class LibVlcController(
 
     /**
      * Live keyframe scrub for offline/local videos during active finger drag (horizontal gesture or
-     * bottom timebar). Throttles native LibVLC fast seeks (`setTime(target, true)`) so the decoder
-     * queue never stalls, suppresses the loading/buffering overlay mid-drag, and avoids polluting
-     * Play Party seek-latency telemetry. Call [endScrub] when the drag finishes or cancels.
+     * bottom timebar). Mutes native LibVLC audio output while scrubbing (without touching
+     * [lastRequestedVolume]), throttles native LibVLC fast seeks (`setTime(target, true)`) so the
+     * decoder queue never stalls, suppresses the loading/buffering overlay mid-drag, and avoids
+     * polluting Play Party seek-latency telemetry. Call [endScrub] when the drag finishes or cancels.
      */
     fun scrubSeek(timeMs: Long) {
         val player = mediaPlayer ?: return
@@ -1457,6 +1466,18 @@ class LibVlcController(
         val dur = if (player.length > 0L) player.length else _totalDuration.value
         val target = if (dur > 0L) timeMs.coerceIn(0L, dur) else timeMs.coerceAtLeast(0L)
         val nowRt = SystemClock.elapsedRealtime()
+
+        scrubUnmuteJob?.cancel()
+        scrubUnmuteJob = null
+        if (!isScrubMuted) {
+            isScrubMuted = true
+            cancelVolumeRamp()
+            try { player.volume = 0 } catch (_: Throwable) {}
+        } else {
+            try {
+                if (player.volume != 0) player.volume = 0
+            } catch (_: Throwable) {}
+        }
 
         isScrubbingActive = true
         pendingSeekTargetMs = target
@@ -1483,21 +1504,61 @@ class LibVlcController(
 
     /**
      * Ends an active live scrub session. When [finalTimeMs] is provided, issues a final exact seek
-     * (`fast = false`) so playback lands on the precise released timestamp.
+     * (`fast = false`) and unmutes audio cleanly once the seek buffer flushes (~90ms) so no stale
+     * scrub audio blip leaks on release.
      */
     fun endScrub(finalTimeMs: Long? = null) {
+        val wasMuted = isScrubMuted
         isScrubbingActive = false
         lastScrubIssuedRt = 0L
         lastScrubTargetMs = -1L
+        scrubUnmuteJob?.cancel()
+        scrubUnmuteJob = null
+        val isPlayingNow = mediaPlayer?.isPlaying == true
         if (finalTimeMs != null) {
-            seekTo(finalTimeMs)
+            seekToInternal(finalTimeMs, keepScrubMute = wasMuted && isPlayingNow)
+            if (wasMuted) {
+                if (isPlayingNow) {
+                    scrubUnmuteJob = progressScope.launch {
+                        delay(90L)
+                        if (!isScrubbingActive) {
+                            isScrubMuted = false
+                            if (!pendingPause && !isPausedAtZeroVolume) {
+                                try { mediaPlayer?.volume = lastRequestedVolume } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+                } else {
+                    isScrubMuted = false
+                    if (!pendingPause && !isPausedAtZeroVolume) {
+                        try { mediaPlayer?.volume = lastRequestedVolume } catch (_: Throwable) {}
+                    }
+                }
+            }
+        } else if (wasMuted) {
+            isScrubMuted = false
+            if (!pendingPause && !isPausedAtZeroVolume) {
+                try { mediaPlayer?.volume = lastRequestedVolume } catch (_: Throwable) {}
+            }
         }
     }
 
     fun seekTo(timeMs: Long) {
+        seekToInternal(timeMs, keepScrubMute = false)
+    }
+
+    private fun seekToInternal(timeMs: Long, keepScrubMute: Boolean) {
         isScrubbingActive = false
         lastScrubIssuedRt = 0L
         lastScrubTargetMs = -1L
+        if (!keepScrubMute && isScrubMuted) {
+            scrubUnmuteJob?.cancel()
+            scrubUnmuteJob = null
+            isScrubMuted = false
+            if (!pendingPause && !isPausedAtZeroVolume) {
+                try { mediaPlayer?.volume = lastRequestedVolume } catch (_: Throwable) {}
+            }
+        }
         val target = timeMs.coerceAtLeast(0L)
         val nowRt = SystemClock.elapsedRealtime()
         lastSeekIssuedRt = nowRt
@@ -1541,6 +1602,9 @@ class LibVlcController(
         pendingResumePositionMs = 0L
         pendingSeekTargetMs = null
         isScrubbingActive = false
+        isScrubMuted = false
+        scrubUnmuteJob?.cancel()
+        scrubUnmuteJob = null
         lastScrubIssuedRt = 0L
         lastScrubTargetMs = -1L
         lastTimeChangedPosMs = -1L
@@ -1630,7 +1694,7 @@ class LibVlcController(
         // LibVLC native volume scale is 0 to 200 (200% native software boost)
         val appliedVolume = volumeLevel.coerceIn(0, 200)
         lastRequestedVolume = appliedVolume
-        if (pendingPause || isPausedAtZeroVolume) return
+        if (pendingPause || isPausedAtZeroVolume || isScrubMuted) return
         cancelVolumeRamp()
         try {
             mediaPlayer?.volume = appliedVolume
@@ -1639,6 +1703,7 @@ class LibVlcController(
     }
 
     fun getVolume(): Int {
+        if (isScrubMuted) return lastRequestedVolume
         return mediaPlayer?.volume?.takeIf { it >= 0 } ?: lastRequestedVolume
     }
 
