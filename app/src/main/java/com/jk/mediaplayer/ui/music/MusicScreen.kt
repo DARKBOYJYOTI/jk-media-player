@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -2011,18 +2013,31 @@ fun HomeSectionView(
                     state = quickPickPagerState,
                     pagerSnapDistance = PagerSnapDistance.atMost(1)
                 )
-                val quickPickContentPadding = if (quickPickChunks.size > 1) {
-                    PaddingValues(start = 14.dp, end = 48.dp)
-                } else {
-                    PaddingValues(horizontal = 14.dp)
+                val quickPickPageSize = remember(quickPickChunks.size) {
+                    if (quickPickChunks.size > 1) {
+                        object : PageSize {
+                            override fun Density.calculateMainAxisPageSize(
+                                availableSpace: Int,
+                                pageSpacing: Int
+                            ): Int {
+                                // Reserve 28.dp so the next page's album arts peek in on the right
+                                // while symmetric 14.dp contentPadding lets the last page align
+                                // flush with the right edge (YouTube Music style) with no trailing void.
+                                return (availableSpace - 28.dp.roundToPx()).coerceAtLeast(1)
+                            }
+                        }
+                    } else {
+                        PageSize.Fill
+                    }
                 }
                 HorizontalPager(
                     state = quickPickPagerState,
+                    pageSize = quickPickPageSize,
                     beyondViewportPageCount = 1,
                     flingBehavior = quickPickFling,
                     verticalAlignment = Alignment.Top,
-                    contentPadding = quickPickContentPadding,
-                    pageSpacing = 12.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    pageSpacing = 18.dp,
                     key = { pageIndex -> "quickpick_${refreshSeed}_$pageIndex" },
                     modifier = Modifier
                         .fillMaxWidth()
