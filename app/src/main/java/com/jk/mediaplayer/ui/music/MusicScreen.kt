@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.pager.HorizontalPager
@@ -2013,9 +2014,19 @@ fun HomeSectionView(
                     (quickPickChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
                 }
                 val quickPickPagerHeight = (quickPickMaxRows * 64 + 2).dp
+                val quickPickSnapProvider = remember(quickPickListState) {
+                    val base = SnapLayoutInfoProvider(
+                        lazyListState = quickPickListState,
+                        snapPosition = SnapPosition.Start
+                    )
+                    object : SnapLayoutInfoProvider by base {
+                        // Return 0f so fling skips multi-page decay and always snaps strictly
+                        // 1 page per swipe (YouTube Music Quick Picks / Song mixes feel).
+                        override fun calculateApproachOffset(velocity: Float, decayOffset: Float): Float = 0f
+                    }
+                }
                 val quickPickSnapFling = rememberSnapFlingBehavior(
-                    lazyListState = quickPickListState,
-                    snapPosition = SnapPosition.Start
+                    snapLayoutInfoProvider = quickPickSnapProvider
                 )
                 BoxWithConstraints(
                     modifier = Modifier
