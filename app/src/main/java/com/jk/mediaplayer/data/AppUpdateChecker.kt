@@ -250,11 +250,11 @@ object AppUpdateChecker {
     }
 
     private fun isExtensionBannerStillNewer(
-        installedVerCode: Int,
+        installedVerCode: Long,
         installedVerName: String,
         banner: ExtensionUpdateBanner
     ): Boolean {
-        if (banner.latestVersionCode > 0 && installedVerCode >= banner.latestVersionCode) {
+        if (banner.latestVersionCode > 0L && installedVerCode >= banner.latestVersionCode) {
             return false
         }
         if (banner.latestVersion.isNotBlank() && !isNewerVersion(banner.latestVersion, installedVerName)) {
