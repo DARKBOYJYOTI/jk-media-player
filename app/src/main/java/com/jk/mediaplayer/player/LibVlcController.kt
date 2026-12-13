@@ -98,6 +98,10 @@ class LibVlcController(
 
     private var pendingResumePositionMs: Long = 0L
     private var pendingSeekTargetMs: Long? = null
+    // Live offline-video scrubbing state (throttled keyframe seeks via setTime(target, fast = true))
+    @Volatile private var isScrubbingActive: Boolean = false
+    private var lastScrubIssuedRt: Long = 0L
+    private var lastScrubTargetMs: Long = -1L
     // Seek latency tracking for Play Party: VLC setTime() is async, audio reappears later.
     @Volatile private var lastSeekIssuedRt: Long = 0L
     @Volatile private var seekMeasureRt: Long = 0L
@@ -321,7 +325,7 @@ class LibVlcController(
                     bufferingJob?.cancel()
                     bufferingJob = null
                     _isBuffering.value = false
-                } else if (!_isBuffering.value && bufferingJob == null) {
+                } else if (!isScrubbingActive && !_isBuffering.value && bufferingJob == null) {
                     // Debounce buffering indicator by 500ms (matching online music) so quick
                     // seeks/prerolls (<0.5s) never flicker a loading overlay.
                     bufferingJob = progressScope.launch {
@@ -761,6 +765,9 @@ class LibVlcController(
         hasEverPlayed = false
         firstTimeChangedSeen = false
         pendingSeekTargetMs = null
+        isScrubbingActive = false
+        lastScrubIssuedRt = 0L
+        lastScrubTargetMs = -1L
         lastTimeChangedPosMs = -1L
         lastTimeChangedAtRealtimeMs = 0L
         hasUserSelectedSubtitle = false
@@ -1426,6 +1433,9 @@ class LibVlcController(
         pendingPause = false
         isPausedAtZeroVolume = false
         pendingSeekTargetMs = null
+        isScrubbingActive = false
+        lastScrubIssuedRt = 0L
+        lastScrubTargetMs = -1L
         lastTimeChangedPosMs = -1L
         lastTimeChangedAtRealtimeMs = 0L
         cancelVolumeRamp()
@@ -1435,7 +1445,59 @@ class LibVlcController(
         currentPfd = null
     }
 
+    /**
+     * Live keyframe scrub for offline/local videos during active finger drag (horizontal gesture or
+     * bottom timebar). Throttles native LibVLC fast seeks (`setTime(target, true)`) so the decoder
+     * queue never stalls, suppresses the loading/buffering overlay mid-drag, and avoids polluting
+     * Play Party seek-latency telemetry. Call [endScrub] when the drag finishes or cancels.
+     */
+    fun scrubSeek(timeMs: Long) {
+        val player = mediaPlayer ?: return
+        if (player.media == null) return
+        val dur = if (player.length > 0L) player.length else _totalDuration.value
+        val target = if (dur > 0L) timeMs.coerceIn(0L, dur) else timeMs.coerceAtLeast(0L)
+        val nowRt = SystemClock.elapsedRealtime()
+
+        isScrubbingActive = true
+        pendingSeekTargetMs = target
+        pendingSeekStartedAtMs = nowRt
+        _currentTime.value = target
+        bufferingJob?.cancel()
+        bufferingJob = null
+        _isBuffering.value = false
+
+        val shouldDispatch = lastScrubIssuedRt == 0L ||
+            ((nowRt - lastScrubIssuedRt) >= 120L && kotlin.math.abs(target - lastScrubTargetMs) >= 350L)
+        if (shouldDispatch) {
+            lastScrubIssuedRt = nowRt
+            lastScrubTargetMs = target
+            lastSeekIssuedRt = nowRt
+            seekMeasureRt = 0L
+            lastTimeChangedPosMs = -1L
+            lastTimeChangedAtRealtimeMs = 0L
+            try {
+                player.setTime(target, true)
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Ends an active live scrub session. When [finalTimeMs] is provided, issues a final exact seek
+     * (`fast = false`) so playback lands on the precise released timestamp.
+     */
+    fun endScrub(finalTimeMs: Long? = null) {
+        isScrubbingActive = false
+        lastScrubIssuedRt = 0L
+        lastScrubTargetMs = -1L
+        if (finalTimeMs != null) {
+            seekTo(finalTimeMs)
+        }
+    }
+
     fun seekTo(timeMs: Long) {
+        isScrubbingActive = false
+        lastScrubIssuedRt = 0L
+        lastScrubTargetMs = -1L
         val target = timeMs.coerceAtLeast(0L)
         val nowRt = SystemClock.elapsedRealtime()
         lastSeekIssuedRt = nowRt
@@ -1478,6 +1540,9 @@ class LibVlcController(
     fun resetProgress() {
         pendingResumePositionMs = 0L
         pendingSeekTargetMs = null
+        isScrubbingActive = false
+        lastScrubIssuedRt = 0L
+        lastScrubTargetMs = -1L
         lastTimeChangedPosMs = -1L
         lastTimeChangedAtRealtimeMs = 0L
         _currentTime.value = 0L
@@ -1490,6 +1555,10 @@ class LibVlcController(
             while (isActive) {
                 val player = mediaPlayer ?: break
                 if (!player.isPlaying) break
+                if (isScrubbingActive) {
+                    delay(100L)
+                    continue
+                }
                 val position = player.time
                 if (position >= 0L) {
                     val seekTarget = pendingSeekTargetMs

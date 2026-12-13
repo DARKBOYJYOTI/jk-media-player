@@ -1839,9 +1839,31 @@ fun GestureVideoPlayerScreen(
         }
     }
 
+    // Offline/local video detection: live scrubbing during drag is strictly enabled only for local
+    // files/content URIs so network streams never buffer-thrash while scrubbing.
+    val isOfflineVideo = remember(videoPath, videoUriString, currentVideo?.path, currentVideo?.uri) {
+        val candidates = listOfNotNull(
+            videoPath.takeIf { it.isNotBlank() },
+            videoUriString.takeIf { it.isNotBlank() },
+            currentVideo?.path?.takeIf { it.isNotBlank() },
+            currentVideo?.uri?.toString()?.takeIf { it.isNotBlank() }
+        )
+        val networkSchemes = listOf(
+            "http://", "https://", "rtsp://", "rtmp://", "rtmps://",
+            "mms://", "mmsh://", "ftp://", "ftps://", "sftp://",
+            "udp://", "rtp://", "smb://", "nfs://", "dav://", "davs://"
+        )
+        candidates.isNotEmpty() && candidates.none { src ->
+            val trimmed = src.trim()
+            networkSchemes.any { trimmed.startsWith(it, ignoreCase = true) }
+        }
+    }
+    val currentIsOfflineVideo by rememberUpdatedState(isOfflineVideo)
+
     // Gesture HUD States
     var gestureBrightness by remember { mutableFloatStateOf(-1f) }
     var gestureVolume by remember { mutableIntStateOf(-1) }
+    var gestureSeekStartMs by remember { mutableLongStateOf(0L) }
     var gestureSeekDiff by remember { mutableLongStateOf(0L) }
     var showSeekOverlay by remember { mutableStateOf(false) }
 
@@ -2310,6 +2332,7 @@ fun GestureVideoPlayerScreen(
                         }
 
                         isGestureActive = true
+                        var gestureCompletedNormally = false
                         try {
                         do {
                             val event = awaitPointerEvent()
@@ -2333,12 +2356,16 @@ fun GestureVideoPlayerScreen(
                                 val cY = (p0.y + p1.y) / 2f
 
                                 if (!isPinching) {
+                                    if (showSeekOverlay && currentIsOfflineVideo) {
+                                        controller.endScrub()
+                                    }
                                     isPinching = true
                                     isPinchGesturing = true
                                     hasMoved = true
                                     isHorizontal = false
                                     isVertical = false
                                     showSeekOverlay = false
+                                    gestureSeekDiff = 0L
                                     gestureBrightness = -1f
                                     gestureVolume = -1
                                     initialPinchDistance = dist
@@ -2393,6 +2420,7 @@ fun GestureVideoPlayerScreen(
                                 if (abs(deltaX) > 40 && abs(deltaX) > abs(deltaY)) {
                                     isHorizontal = true
                                     hasMoved = true
+                                    gestureSeekStartMs = controller.currentTime.value
                                     longPressJob.cancel()
                                 } else if (abs(deltaY) > 40 && abs(deltaY) > abs(deltaX)) {
                                     // Strict 25% Left & 25% Right zones in Landscape (4-split screen with 50% middle safety gap)
@@ -2460,10 +2488,25 @@ fun GestureVideoPlayerScreen(
                                     dismissDoubleTapPills()
                                 }
                                 showSeekOverlay = true
+                                if (currentIsOfflineVideo) {
+                                    val dur = controller.totalDuration.value
+                                    val target = if (dur > 0L) {
+                                        (gestureSeekStartMs + gestureSeekDiff).coerceIn(0L, dur)
+                                    } else {
+                                        (gestureSeekStartMs + gestureSeekDiff).coerceAtLeast(0L)
+                                    }
+                                    controller.scrubSeek(target)
+                                }
                                 change.consume()
                             }
                         } while (event.changes.any { it.pressed })
+                        gestureCompletedNormally = true
                         } finally {
+                            if (!gestureCompletedNormally && showSeekOverlay && currentIsOfflineVideo) {
+                                controller.endScrub()
+                                showSeekOverlay = false
+                                gestureSeekDiff = 0L
+                            }
                             isGestureActive = false
                             hudInteractionTick++
                         }
@@ -2530,9 +2573,18 @@ fun GestureVideoPlayerScreen(
                             }
                         }
 
-                        if (showSeekOverlay && gestureSeekDiff != 0L) {
-                            val target = (controller.currentTime.value + gestureSeekDiff).coerceIn(0L, controller.totalDuration.value)
-                            controller.seekTo(target)
+                        if (showSeekOverlay) {
+                            val dur = controller.totalDuration.value
+                            val target = if (dur > 0L) {
+                                (gestureSeekStartMs + gestureSeekDiff).coerceIn(0L, dur)
+                            } else {
+                                (gestureSeekStartMs + gestureSeekDiff).coerceAtLeast(0L)
+                            }
+                            if (currentIsOfflineVideo) {
+                                controller.endScrub(target)
+                            } else if (gestureSeekDiff != 0L) {
+                                controller.seekTo(target)
+                            }
                         }
                         gestureBrightness = -1f
                         gestureVolume = -1
@@ -2604,14 +2656,19 @@ fun GestureVideoPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(horizontal = 30.dp, vertical = 18.dp)
                 ) {
-                    val target = (currentTime + gestureSeekDiff).coerceIn(0L, totalDuration)
+                    val target = if (totalDuration > 0L) {
+                        (gestureSeekStartMs + gestureSeekDiff).coerceIn(0L, totalDuration)
+                    } else {
+                        (gestureSeekStartMs + gestureSeekDiff).coerceAtLeast(0L)
+                    }
+                    val effectiveDiff = target - gestureSeekStartMs
                     val sign = when {
-                        abs(gestureSeekDiff) < 1000L -> ""
-                        gestureSeekDiff < 0 -> "-"
+                        abs(effectiveDiff) < 1000L -> ""
+                        effectiveDiff < 0 -> "-"
                         else -> "+"
                     }
                     Text(
-                        text = "$sign${formatDuration(abs(gestureSeekDiff))}",
+                        text = "$sign${formatDuration(abs(effectiveDiff))}",
                         color = VideoIndigo,
                         fontSize = 24.sp,
                         fontWeight = FontWeight.SemiBold
@@ -3400,6 +3457,10 @@ fun GestureVideoPlayerScreen(
                                 currentTime = currentTime,
                                 totalDuration = totalDuration,
                                 onSeek = { controller.seekTo(it) },
+                                liveScrubEnabled = isOfflineVideo,
+                                onScrub = { controller.scrubSeek(it) },
+                                onScrubEnd = { controller.endScrub(it) },
+                                onScrubCancel = { controller.endScrub() },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -4428,10 +4489,20 @@ private fun SleekVideoProgressBar(
     currentTime: Long,
     totalDuration: Long,
     onSeek: (Long) -> Unit,
+    liveScrubEnabled: Boolean = false,
+    onScrub: ((Long) -> Unit)? = null,
+    onScrubEnd: ((Long) -> Unit)? = null,
+    onScrubCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
+
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentLiveScrubEnabled by rememberUpdatedState(liveScrubEnabled)
+    val currentOnScrub by rememberUpdatedState(onScrub)
+    val currentOnScrubEnd by rememberUpdatedState(onScrubEnd)
+    val currentOnScrubCancel by rememberUpdatedState(onScrubCancel)
 
     val currentFraction = if (totalDuration > 0) (currentTime.toFloat() / totalDuration).coerceIn(0f, 1f) else 0f
     val displayFraction = if (isDragging) dragProgress else currentFraction
@@ -4473,20 +4544,39 @@ private fun SleekVideoProgressBar(
                         if (w > 0) {
                             isDragging = true
                             dragProgress = (down.position.x / w).coerceIn(0f, 1f)
+                            if (currentLiveScrubEnabled && totalDuration > 0L) {
+                                currentOnScrub?.invoke((dragProgress * totalDuration).toLong())
+                            }
                             down.consume()
                         }
-                        do {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
-                            if (change.pressed) {
-                                dragProgress = (change.position.x / w).coerceIn(0f, 1f)
-                                change.consume()
+                        var completedNormally = false
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: break
+                                if (change.pressed) {
+                                    dragProgress = (change.position.x / w).coerceIn(0f, 1f)
+                                    if (currentLiveScrubEnabled && totalDuration > 0L) {
+                                        currentOnScrub?.invoke((dragProgress * totalDuration).toLong())
+                                    }
+                                    change.consume()
+                                }
+                            } while (event.changes.any { it.pressed })
+                            completedNormally = true
+                        } finally {
+                            if (!completedNormally && isDragging) {
+                                if (currentLiveScrubEnabled) currentOnScrubCancel?.invoke()
+                                isDragging = false
                             }
-                        } while (event.changes.any { it.pressed })
+                        }
 
                         if (isDragging) {
                             val targetMs = (dragProgress * totalDuration).toLong()
-                            onSeek(targetMs)
+                            if (currentLiveScrubEnabled && currentOnScrubEnd != null) {
+                                currentOnScrubEnd?.invoke(targetMs)
+                            } else {
+                                currentOnSeek(targetMs)
+                            }
                             isDragging = false
                         }
                     }
