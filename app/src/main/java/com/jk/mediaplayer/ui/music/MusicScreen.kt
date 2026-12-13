@@ -15,12 +15,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.ui.unit.Density
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -1677,12 +1678,13 @@ fun HomeSectionView(
     }
 
     val quickPickChunks = remember(unifiedQuickPickTracks) { unifiedQuickPickTracks.chunked(4) }
-    val quickPickPagerState = rememberPagerState(
-        initialPage = initialQuickPicksPage.coerceIn(0, (quickPickChunks.size - 1).coerceAtLeast(0)),
-        pageCount = { quickPickChunks.size }
+    val quickPickListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialQuickPicksPage.coerceIn(0, (quickPickChunks.size - 1).coerceAtLeast(0))
     )
-    LaunchedEffect(quickPickPagerState.currentPage) {
-        onQuickPicksPageChanged(quickPickPagerState.currentPage)
+    LaunchedEffect(quickPickListState) {
+        snapshotFlow { quickPickListState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { onQuickPicksPageChanged(it) }
     }
 
     // Pre-warm the first 2 pages of Online Mix covers into Coil RAM cache for instant horizontal swipes.
@@ -1769,7 +1771,7 @@ fun HomeSectionView(
                 listState.scrollToItem(0)
             } catch (_: Exception) {}
             try {
-                if (quickPickPagerState.pageCount > 0) quickPickPagerState.scrollToPage(0)
+                if (quickPickChunks.isNotEmpty()) quickPickListState.scrollToItem(0)
             } catch (_: Exception) {}
             try {
                 if (recentlyAddedAlbumsPagerState.pageCount > 0) recentlyAddedAlbumsPagerState.scrollToPage(0)
@@ -2003,87 +2005,82 @@ fun HomeSectionView(
                     )
                 }
 
-            // Quick picks: one mix per swipe (snapping pager), dynamically blending offline & online tracks
+            // Quick picks: snapping LazyRow so pages 0..N-2 show a clean YouTube Music-style peek
+            // of the next page on the right, while the last page expands to full width (flush on
+            // both left & right edges with zero snap/overscroll bounce).
             item(key = "home_quick_picks_pager", contentType = "home_quick_picks_pager") {
                 val quickPickMaxRows = remember(quickPickChunks) {
                     (quickPickChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
                 }
                 val quickPickPagerHeight = (quickPickMaxRows * 64 + 2).dp
-                val quickPickFling = PagerDefaults.flingBehavior(
-                    state = quickPickPagerState,
-                    pagerSnapDistance = PagerSnapDistance.atMost(1)
+                val quickPickSnapFling = rememberSnapFlingBehavior(
+                    lazyListState = quickPickListState,
+                    snapPosition = SnapPosition.Start
                 )
-                val quickPickPageSize = remember(quickPickChunks.size) {
-                    if (quickPickChunks.size > 1) {
-                        object : PageSize {
-                            override fun Density.calculateMainAxisPageSize(
-                                availableSpace: Int,
-                                pageSpacing: Int
-                            ): Int {
-                                // Reserve 28.dp so the next page's album arts peek in on the right
-                                // while symmetric 14.dp contentPadding lets the last page align
-                                // flush with the right edge (YouTube Music style) with no trailing void.
-                                return (availableSpace - 28.dp.roundToPx()).coerceAtLeast(1)
-                            }
-                        }
-                    } else {
-                        PageSize.Fill
-                    }
-                }
-                HorizontalPager(
-                    state = quickPickPagerState,
-                    pageSize = quickPickPageSize,
-                    beyondViewportPageCount = 1,
-                    flingBehavior = quickPickFling,
-                    verticalAlignment = Alignment.Top,
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    pageSpacing = 18.dp,
-                    key = { pageIndex -> "quickpick_${refreshSeed}_$pageIndex" },
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(quickPickPagerHeight)
-                ) { pageIndex ->
-                    val chunk = quickPickChunks.getOrNull(pageIndex).orEmpty()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
+                ) {
+                    val fullPageWidth = (maxWidth - 28.dp).coerceAtLeast(1.dp)
+                    val peekPageWidth = (maxWidth - 56.dp).coerceAtLeast(1.dp)
+                    val lastPageIndex = quickPickChunks.lastIndex
+
+                    LazyRow(
+                        state = quickPickListState,
+                        flingBehavior = quickPickSnapFling,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        chunk.forEach { track ->
-                            QuickPickTrackRow(
-                                track = track,
-                                isPlayingThis = track.id == currentTrack?.id,
-                                isPlaying = isPlaying,
-                                onClick = {
-                                    if (track.isRemoteTrack) {
-                                        onTrackClick(listOf(track), 0, "Quick Picks")
-                                    } else {
-                                        onTrackClick(
-                                            quickPickTracks,
-                                            quickPickTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0),
-                                            "Quick Picks"
-                                        )
-                                    }
-                                },
-                                onPlayNext = onPlayNext,
-                                onAddToQueue = onAddToQueue,
-                                onGoToAlbum = { alb ->
-                                    if (!track.isRemoteTrack) {
-                                        val target = albums.firstOrNull { it.name.equals(alb, ignoreCase = true) } ?: AlbumItem(alb, track.artist, null, tracks.filter { it.album.equals(alb, ignoreCase = true) })
-                                        onAlbumClick(target)
-                                    }
-                                },
-                                onGoToArtist = { art ->
-                                    if (!track.isRemoteTrack) {
-                                        val target = resolveArtist(art, artists, tracks)
-                                        onArtistClick(target)
-                                    }
-                                },
-                                onShowDetails = onShowDetails,
-                                onOpenTagEditor = onOpenTagEditor,
-                                onOpenRingtoneCutter = onOpenRingtoneCutter,
-                                onDeleteTrack = onDeleteTrack,
-                                onBlacklistTrack = onBlacklistTrack
-                            )
+                        itemsIndexed(
+                            items = quickPickChunks,
+                            key = { pageIndex, _ -> "quickpick_${refreshSeed}_$pageIndex" }
+                        ) { pageIndex, chunk ->
+                            val isLastPage = pageIndex == lastPageIndex
+                            val columnWidth = if (isLastPage) fullPageWidth else peekPageWidth
+                            Column(
+                                modifier = Modifier.width(columnWidth)
+                            ) {
+                                chunk.forEach { track ->
+                                    QuickPickTrackRow(
+                                        track = track,
+                                        isPlayingThis = track.id == currentTrack?.id,
+                                        isPlaying = isPlaying,
+                                        onClick = {
+                                            if (track.isRemoteTrack) {
+                                                onTrackClick(listOf(track), 0, "Quick Picks")
+                                            } else {
+                                                onTrackClick(
+                                                    quickPickTracks,
+                                                    quickPickTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0),
+                                                    "Quick Picks"
+                                                )
+                                            }
+                                        },
+                                        onPlayNext = onPlayNext,
+                                        onAddToQueue = onAddToQueue,
+                                        onGoToAlbum = { alb ->
+                                            if (!track.isRemoteTrack) {
+                                                val target = albums.firstOrNull { it.name.equals(alb, ignoreCase = true) } ?: AlbumItem(alb, track.artist, null, tracks.filter { it.album.equals(alb, ignoreCase = true) })
+                                                onAlbumClick(target)
+                                            }
+                                        },
+                                        onGoToArtist = { art ->
+                                            if (!track.isRemoteTrack) {
+                                                val target = resolveArtist(art, artists, tracks)
+                                                onArtistClick(target)
+                                            }
+                                        },
+                                        onShowDetails = onShowDetails,
+                                        onOpenTagEditor = onOpenTagEditor,
+                                        onOpenRingtoneCutter = onOpenRingtoneCutter,
+                                        onDeleteTrack = onDeleteTrack,
+                                        onBlacklistTrack = onBlacklistTrack
+                                    )
+                                }
+                            }
                         }
                     }
                 }
