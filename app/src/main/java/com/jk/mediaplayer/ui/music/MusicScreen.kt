@@ -2008,12 +2008,9 @@ fun HomeSectionView(
 
             // Quick picks: snapping LazyRow so pages 0..N-2 show a clean YouTube Music-style peek
             // of the next page on the right, while the last page expands to full width (flush on
-            // both left & right edges with zero snap/overscroll bounce).
+            // both left & right edges with zero snap/overscroll bounce). Height wraps naturally so
+            // tablets, larger font scales, and Indic/Bengali scripts never clip the 4th row.
             item(key = "home_quick_picks_pager", contentType = "home_quick_picks_pager") {
-                val quickPickMaxRows = remember(quickPickChunks) {
-                    (quickPickChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
-                }
-                val quickPickPagerHeight = (quickPickMaxRows * 64 + 2).dp
                 val quickPickSnapProvider = remember(quickPickListState) {
                     val base = SnapLayoutInfoProvider(
                         lazyListState = quickPickListState,
@@ -2031,7 +2028,7 @@ fun HomeSectionView(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(quickPickPagerHeight)
+                        .wrapContentHeight()
                 ) {
                     val fullPageWidth = (maxWidth - 28.dp).coerceAtLeast(1.dp)
                     val peekPageWidth = (maxWidth - 56.dp).coerceAtLeast(1.dp)
@@ -2043,7 +2040,9 @@ fun HomeSectionView(
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .wrapContentHeight()
                     ) {
                         itemsIndexed(
                             items = quickPickChunks,
@@ -2235,8 +2234,6 @@ fun HomeSectionView(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        val trendingRowCount = trendingChunks.firstOrNull()?.size ?: 1
-                        val trendingPagerHeight = (trendingRowCount * 68).dp
                         val trendingFling = PagerDefaults.flingBehavior(
                             state = trendingPagerState,
                             pagerSnapDistance = PagerSnapDistance.atMost(1)
@@ -2248,7 +2245,7 @@ fun HomeSectionView(
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(trendingPagerHeight),
+                                .wrapContentHeight(),
                             key = { "trending_page_$it" }
                         ) { pageIndex ->
                             val chunk = trendingChunks.getOrNull(pageIndex).orEmpty()
