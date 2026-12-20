@@ -15,14 +15,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
-import androidx.compose.foundation.gestures.snapping.SnapPosition
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
-import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -1679,13 +1675,12 @@ fun HomeSectionView(
     }
 
     val quickPickChunks = remember(unifiedQuickPickTracks) { unifiedQuickPickTracks.chunked(4) }
-    val quickPickListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialQuickPicksPage.coerceIn(0, (quickPickChunks.size - 1).coerceAtLeast(0))
+    val quickPickPagerState = rememberPagerState(
+        initialPage = initialQuickPicksPage.coerceIn(0, (quickPickChunks.size - 1).coerceAtLeast(0)),
+        pageCount = { quickPickChunks.size }
     )
-    LaunchedEffect(quickPickListState) {
-        snapshotFlow { quickPickListState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collect { onQuickPicksPageChanged(it) }
+    LaunchedEffect(quickPickPagerState.currentPage) {
+        onQuickPicksPageChanged(quickPickPagerState.currentPage)
     }
 
     // Pre-warm the first 2 pages of Online Mix covers into Coil RAM cache for instant horizontal swipes.
@@ -1772,7 +1767,7 @@ fun HomeSectionView(
                 listState.scrollToItem(0)
             } catch (_: Exception) {}
             try {
-                if (quickPickChunks.isNotEmpty()) quickPickListState.scrollToItem(0)
+                if (quickPickPagerState.pageCount > 0) quickPickPagerState.scrollToPage(0)
             } catch (_: Exception) {}
             try {
                 if (recentlyAddedAlbumsPagerState.pageCount > 0) recentlyAddedAlbumsPagerState.scrollToPage(0)
@@ -2006,91 +2001,76 @@ fun HomeSectionView(
                     )
                 }
 
-            // Quick picks: snapping LazyRow so pages 0..N-2 show a clean YouTube Music-style peek
-            // of the next page on the right, while the last page expands to full width (flush on
-            // both left & right edges with zero snap/overscroll bounce). Height wraps naturally so
-            // tablets, larger font scales, and Indic/Bengali scripts never clip the 4th row.
+            // Quick picks: one mix per swipe (snapping HorizontalPager), dynamically blending
+            // offline & online tracks. Uses font-scale-aware min height + wrapContentHeight so
+            // tablets, larger font scales, and Indic/Bengali scripts never clip the 4th row and
+            // short last pages never cause vertical layout jumps.
             item(key = "home_quick_picks_pager", contentType = "home_quick_picks_pager") {
-                val quickPickSnapProvider = remember(quickPickListState) {
-                    val base = SnapLayoutInfoProvider(
-                        lazyListState = quickPickListState,
-                        snapPosition = SnapPosition.Start
-                    )
-                    object : SnapLayoutInfoProvider by base {
-                        // Return 0f so fling skips multi-page decay and always snaps strictly
-                        // 1 page per swipe (YouTube Music Quick Picks / Song mixes feel).
-                        override fun calculateApproachOffset(velocity: Float, decayOffset: Float): Float = 0f
-                    }
+                val quickPickMaxRows = remember(quickPickChunks) {
+                    (quickPickChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
                 }
-                val quickPickSnapFling = rememberSnapFlingBehavior(
-                    snapLayoutInfoProvider = quickPickSnapProvider
+                val density = LocalDensity.current
+                val minQuickPickRowHeight = with(density) {
+                    val textColumnDp = (24.sp + 19.sp).toDp() + 8.dp
+                    maxOf(52.dp, textColumnDp) + 12.dp
+                }
+                val quickPickFling = PagerDefaults.flingBehavior(
+                    state = quickPickPagerState,
+                    pagerSnapDistance = PagerSnapDistance.atMost(1)
                 )
-                BoxWithConstraints(
+                HorizontalPager(
+                    state = quickPickPagerState,
+                    beyondViewportPageCount = 1,
+                    flingBehavior = quickPickFling,
+                    verticalAlignment = Alignment.Top,
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    pageSpacing = 16.dp,
+                    key = { pageIndex -> "quickpick_${refreshSeed}_$pageIndex" },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = minQuickPickRowHeight * quickPickMaxRows)
                         .wrapContentHeight()
-                ) {
-                    val fullPageWidth = (maxWidth - 28.dp).coerceAtLeast(1.dp)
-                    val peekPageWidth = (maxWidth - 56.dp).coerceAtLeast(1.dp)
-                    val lastPageIndex = quickPickChunks.lastIndex
-
-                    LazyRow(
-                        state = quickPickListState,
-                        flingBehavior = quickPickSnapFling,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .wrapContentHeight()
+                ) { pageIndex ->
+                    val chunk = quickPickChunks.getOrNull(pageIndex).orEmpty()
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        itemsIndexed(
-                            items = quickPickChunks,
-                            key = { pageIndex, _ -> "quickpick_${refreshSeed}_$pageIndex" }
-                        ) { pageIndex, chunk ->
-                            val isLastPage = pageIndex == lastPageIndex
-                            val columnWidth = if (isLastPage) fullPageWidth else peekPageWidth
-                            Column(
-                                modifier = Modifier.width(columnWidth)
-                            ) {
-                                chunk.forEach { track ->
-                                    QuickPickTrackRow(
-                                        track = track,
-                                        isPlayingThis = track.id == currentTrack?.id,
-                                        isPlaying = isPlaying,
-                                        onClick = {
-                                            if (track.isRemoteTrack) {
-                                                onTrackClick(listOf(track), 0, "Quick Picks")
-                                            } else {
-                                                onTrackClick(
-                                                    quickPickTracks,
-                                                    quickPickTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0),
-                                                    "Quick Picks"
-                                                )
-                                            }
-                                        },
-                                        onPlayNext = onPlayNext,
-                                        onAddToQueue = onAddToQueue,
-                                        onGoToAlbum = { alb ->
-                                            if (!track.isRemoteTrack) {
-                                                val target = albums.firstOrNull { it.name.equals(alb, ignoreCase = true) } ?: AlbumItem(alb, track.artist, null, tracks.filter { it.album.equals(alb, ignoreCase = true) })
-                                                onAlbumClick(target)
-                                            }
-                                        },
-                                        onGoToArtist = { art ->
-                                            if (!track.isRemoteTrack) {
-                                                val target = resolveArtist(art, artists, tracks)
-                                                onArtistClick(target)
-                                            }
-                                        },
-                                        onShowDetails = onShowDetails,
-                                        onOpenTagEditor = onOpenTagEditor,
-                                        onOpenRingtoneCutter = onOpenRingtoneCutter,
-                                        onDeleteTrack = onDeleteTrack,
-                                        onBlacklistTrack = onBlacklistTrack
-                                    )
-                                }
-                            }
+                        chunk.forEach { track ->
+                            QuickPickTrackRow(
+                                track = track,
+                                isPlayingThis = track.id == currentTrack?.id,
+                                isPlaying = isPlaying,
+                                onClick = {
+                                    if (track.isRemoteTrack) {
+                                        onTrackClick(listOf(track), 0, "Quick Picks")
+                                    } else {
+                                        onTrackClick(
+                                            quickPickTracks,
+                                            quickPickTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0),
+                                            "Quick Picks"
+                                        )
+                                    }
+                                },
+                                onPlayNext = onPlayNext,
+                                onAddToQueue = onAddToQueue,
+                                onGoToAlbum = { alb ->
+                                    if (!track.isRemoteTrack) {
+                                        val target = albums.firstOrNull { it.name.equals(alb, ignoreCase = true) } ?: AlbumItem(alb, track.artist, null, tracks.filter { it.album.equals(alb, ignoreCase = true) })
+                                        onAlbumClick(target)
+                                    }
+                                },
+                                onGoToArtist = { art ->
+                                    if (!track.isRemoteTrack) {
+                                        val target = resolveArtist(art, artists, tracks)
+                                        onArtistClick(target)
+                                    }
+                                },
+                                onShowDetails = onShowDetails,
+                                onOpenTagEditor = onOpenTagEditor,
+                                onOpenRingtoneCutter = onOpenRingtoneCutter,
+                                onDeleteTrack = onDeleteTrack,
+                                onBlacklistTrack = onBlacklistTrack
+                            )
                         }
                     }
                 }
@@ -2234,6 +2214,14 @@ fun HomeSectionView(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
+                        val trendingRowCount = remember(trendingChunks) {
+                            (trendingChunks.maxOfOrNull { it.size } ?: 1).coerceIn(1, 4)
+                        }
+                        val trendingDensity = LocalDensity.current
+                        val minTrendingRowHeight = with(trendingDensity) {
+                            val textColumnDp = (24.sp + 19.sp).toDp() + 8.dp
+                            maxOf(52.dp, textColumnDp) + 12.dp
+                        }
                         val trendingFling = PagerDefaults.flingBehavior(
                             state = trendingPagerState,
                             pagerSnapDistance = PagerSnapDistance.atMost(1)
@@ -2245,6 +2233,7 @@ fun HomeSectionView(
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = minTrendingRowHeight * trendingRowCount)
                                 .wrapContentHeight(),
                             key = { "trending_page_$it" }
                         ) { pageIndex ->
