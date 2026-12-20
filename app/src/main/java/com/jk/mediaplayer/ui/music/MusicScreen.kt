@@ -2011,7 +2011,7 @@ fun HomeSectionView(
                 }
                 val density = LocalDensity.current
                 val minQuickPickRowHeight = with(density) {
-                    val textColumnDp = (24.sp + 19.sp).toDp() + 8.dp
+                    val textColumnDp = (24 + 19).sp.toDp() + 8.dp
                     maxOf(52.dp, textColumnDp) + 12.dp
                 }
                 val quickPickFling = PagerDefaults.flingBehavior(
@@ -2219,7 +2219,7 @@ fun HomeSectionView(
                         }
                         val trendingDensity = LocalDensity.current
                         val minTrendingRowHeight = with(trendingDensity) {
-                            val textColumnDp = (24.sp + 19.sp).toDp() + 8.dp
+                            val textColumnDp = (24 + 19).sp.toDp() + 8.dp
                             maxOf(52.dp, textColumnDp) + 12.dp
                         }
                         val trendingFling = PagerDefaults.flingBehavior(
