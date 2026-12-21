@@ -1636,6 +1636,14 @@ class LibVlcController(
         _totalDuration.value = 0L
     }
 
+    /** Displays a restored/synced paused position in the mini & big player before playback starts. */
+    fun setRestoredProgress(positionMs: Long, durationMs: Long = 0L) {
+        _currentTime.value = positionMs.coerceAtLeast(0L)
+        if (durationMs > 0L) {
+            _totalDuration.value = durationMs
+        }
+    }
+
     private fun startProgressUpdates() {
         progressJob?.cancel()
         progressJob = progressScope.launch {

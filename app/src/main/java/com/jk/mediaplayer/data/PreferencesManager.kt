@@ -1233,7 +1233,8 @@ fun clearMetadataCache() {
         playlistIds: List<Long>,
         index: Int,
         source: String,
-        remoteTracks: List<com.jk.mediaplayer.model.AudioItem> = emptyList()
+        remoteTracks: List<com.jk.mediaplayer.model.AudioItem> = emptyList(),
+        positionMs: Long = 0L
     ) {
         if (trackId == null) return
         val remoteJson = if (remoteTracks.isEmpty()) {
@@ -1262,6 +1263,18 @@ fun clearMetadataCache() {
             .putInt("playback_index", index)
             .putString("playback_source", source)
             .putString("playback_remote_tracks_json", remoteJson)
+            .putLong("playback_position_ms", positionMs.coerceAtLeast(0L))
+            .putLong("playback_updated_at", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun savePlaybackPosition(trackId: Long, positionMs: Long, durationMs: Long = 0L) {
+        if (trackId == 0L || trackId == -1L) return
+        if (prefs.getLong("playback_track_id", -1L) != trackId) return
+        val cleanPos = positionMs.coerceAtLeast(0L)
+        val effectivePos = if (durationMs > 0L && cleanPos >= durationMs - 5_000L) 0L else cleanPos
+        prefs.edit()
+            .putLong("playback_position_ms", effectivePos)
             .putLong("playback_updated_at", System.currentTimeMillis())
             .apply()
     }
@@ -1306,6 +1319,7 @@ fun clearMetadataCache() {
             index = prefs.getInt("playback_index", 0),
             source = prefs.getString("playback_source", "All Songs") ?: "All Songs",
             remoteTracks = remoteMap,
+            positionMs = prefs.getLong("playback_position_ms", 0L).coerceAtLeast(0L),
             updatedAt = prefs.getLong("playback_updated_at", 0L)
         )
     }
@@ -1623,6 +1637,7 @@ data class PlaybackSession(
     val index: Int,
     val source: String,
     val remoteTracks: Map<Long, com.jk.mediaplayer.model.AudioItem> = emptyMap(),
+    val positionMs: Long = 0L,
     val updatedAt: Long = 0L
 )
 

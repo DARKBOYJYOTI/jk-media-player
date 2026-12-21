@@ -105,6 +105,7 @@ class MediaSyncProvider : ContentProvider() {
                     put("trackId", session.trackId)
                     put("index", session.index)
                     put("source", session.source)
+                    put("positionMs", session.positionMs)
                     put("updatedAt", session.updatedAt)
                     val pIds = JSONArray()
                     session.playlistIds.forEach { pIds.put(it) }
@@ -261,12 +262,14 @@ class MediaSyncProvider : ContentProvider() {
 
         val finalPlaylistIds = if (pIds.isEmpty()) listOf(trackId) else pIds
         val resolvedIndex = finalPlaylistIds.indexOf(trackId).takeIf { it >= 0 } ?: index
+        val positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L)
         prefs.savePlaybackSession(
             trackId = trackId,
             playlistIds = finalPlaylistIds,
             index = resolvedIndex,
             source = source,
-            remoteTracks = remotesById.values.toList()
+            remoteTracks = remotesById.values.toList(),
+            positionMs = positionMs
         )
         com.jk.mediaplayer.service.AudioPlayerService.syncSessionFromExternal()
         return Bundle().apply { putBoolean("ok", true) }

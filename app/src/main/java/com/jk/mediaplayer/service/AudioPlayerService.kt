@@ -379,9 +379,16 @@ class AudioPlayerService : Service() {
         // the service republishes the live position. One tick per second is enough for the system
         // controls and is cheap.
         scope.launch {
+            var sessionSaveTicks = 0
             while (isActive) {
                 if (playerController?.isPlaying?.value == true) {
-                    updatePlaybackState(true, playerController?.currentTime?.value ?: 0L)
+                    val pos = playerController?.currentTime?.value ?: 0L
+                    updatePlaybackState(true, pos)
+                    sessionSaveTicks++
+                    if (sessionSaveTicks >= 5) {
+                        sessionSaveTicks = 0
+                        persistCurrentPlaybackPosition(pos)
+                    }
                 }
                 delay(1000L)
             }
@@ -415,14 +422,19 @@ class AudioPlayerService : Service() {
             val restoredQueue = session.playlistIds.mapNotNull { byId[it] }
             val track = byId[session.trackId] ?: restoredQueue.firstOrNull() ?: return@launch
             val queue = if (restoredQueue.any { it.id == track.id }) restoredQueue else listOf(track)
+            val resumePos = session.positionMs.coerceAtLeast(0L).let { pos ->
+                if (track.duration > 0L && pos >= track.duration - 5_000L) 0L else pos
+            }
             withContext(Dispatchers.Main) {
                 if (_currentTrack.value != null) return@withContext
                 _playlist.value = queue
                 currentIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                 if (session.source.isNotBlank()) _playbackSource.value = session.source
                 _currentTrack.value = track
+                pendingResumePositionMs = resumePos
                 pendingSyncedTrackReload = true
-                updatePlaybackState(false)
+                playerController?.setRestoredProgress(resumePos, track.duration)
+                updatePlaybackState(false, customPosition = resumePos)
                 showNotification(track, false)
             }
         }
@@ -434,6 +446,7 @@ class AudioPlayerService : Service() {
      * and Mobile stay in sync without double-playing audio on both speakers.
      */
     @Volatile private var pendingSyncedTrackReload = false
+    @Volatile private var pendingResumePositionMs: Long = 0L
 
     private fun applyExternalSyncedSession() {
         scope.launch(Dispatchers.IO) {
@@ -454,9 +467,25 @@ class AudioPlayerService : Service() {
             val restoredQueue = session.playlistIds.mapNotNull { byId[it] }
             val track = byId[session.trackId] ?: restoredQueue.firstOrNull() ?: return@launch
             val queue = if (restoredQueue.any { it.id == track.id }) restoredQueue else listOf(track)
+            val resumePos = session.positionMs.coerceAtLeast(0L).let { pos ->
+                if (track.duration > 0L && pos >= track.duration - 5_000L) 0L else pos
+            }
             withContext(Dispatchers.Main) {
                 if (playerController?.isPlaying?.value == true) return@withContext
-                if (_currentTrack.value?.id == track.id && _playlist.value.size == queue.size && !pendingSyncedTrackReload) {
+                val sameTrackAndQueue =
+                    _currentTrack.value?.id == track.id && _playlist.value.size == queue.size
+                if (sameTrackAndQueue) {
+                    val curDisplayed = playerController?.currentTime?.value ?: 0L
+                    if (kotlin.math.abs(curDisplayed - resumePos) < 1_500L && !pendingSyncedTrackReload) {
+                        return@withContext
+                    }
+                    pendingResumePositionMs = resumePos
+                    if (!pendingSyncedTrackReload && playerController?.mediaPlayer?.media != null) {
+                        playerController?.seekTo(resumePos)
+                    } else {
+                        playerController?.setRestoredProgress(resumePos, track.duration)
+                    }
+                    updatePlaybackState(false, customPosition = resumePos)
                     return@withContext
                 }
                 // Cancel any in-flight resolve and detach stale media so pressing Play always loads
@@ -469,14 +498,16 @@ class AudioPlayerService : Service() {
                 currentIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                 if (session.source.isNotBlank()) _playbackSource.value = session.source
                 _currentTrack.value = track
+                pendingResumePositionMs = resumePos
                 pendingSyncedTrackReload = true
-                updatePlaybackState(false, customPosition = 0L)
+                playerController?.setRestoredProgress(resumePos, track.duration)
+                updatePlaybackState(false, customPosition = resumePos)
                 updateTrackMetadataAndNotification(track, false)
             }
         }
     }
 
-    private fun persistCurrentPlaybackSession() {
+    private fun persistCurrentPlaybackSession(positionMs: Long = 0L) {
         val track = _currentTrack.value ?: return
         if (track.isExternalPlayback || track.folderName == "Network Streams") return
         val tracks = _playlist.value
@@ -489,8 +520,17 @@ class AudioPlayerService : Service() {
             playlistIds = tracks.map { it.id },
             index = currentIndex,
             source = _playbackSource.value,
-            remoteTracks = remoteTracks
+            remoteTracks = remoteTracks,
+            positionMs = positionMs
         )
+    }
+
+    private fun persistCurrentPlaybackPosition(explicitPosMs: Long? = null) {
+        val track = _currentTrack.value ?: return
+        if (track.isExternalPlayback || track.folderName == "Network Streams") return
+        val pos = (explicitPosMs ?: playerController?.currentTime?.value ?: 0L).coerceAtLeast(0L)
+        val dur = (playerController?.totalDuration?.value ?: track.duration).coerceAtLeast(0L)
+        prefsManager.savePlaybackPosition(track.id, pos, dur)
     }
 
     private fun setupMediaSession() {
@@ -533,8 +573,10 @@ class AudioPlayerService : Service() {
                     if (playerController?.isPlaying?.value == true) return
                     resumeOnFocusGain = false
                     if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+                        val resumePos = pendingResumePositionMs.coerceAtLeast(0L)
                         pendingSyncedTrackReload = false
-                        playCurrent()
+                        pendingResumePositionMs = 0L
+                        playCurrent(startPositionMs = resumePos)
                         return
                     }
                     lastPlayStartTime = System.currentTimeMillis()
@@ -544,6 +586,7 @@ class AudioPlayerService : Service() {
 
                 override fun onPause() {
                     resumeOnFocusGain = false
+                    persistCurrentPlaybackPosition()
                     playerController?.pause()
                 }
 
@@ -556,8 +599,16 @@ class AudioPlayerService : Service() {
                 }
 
                 override fun onSeekTo(pos: Long) {
+                    if (pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) {
+                        pendingResumePositionMs = pos.coerceAtLeast(0L)
+                        playerController?.setRestoredProgress(pendingResumePositionMs)
+                        updatePlaybackState(false, pendingResumePositionMs)
+                        persistCurrentPlaybackPosition(pendingResumePositionMs)
+                        return
+                    }
                     playerController?.seekTo(pos)
                     updatePlaybackState(playerController?.isPlaying?.value == true, pos)
+                    persistCurrentPlaybackPosition(pos)
                 }
 
                 override fun onCustomAction(action: String?, extras: Bundle?) {
@@ -912,9 +963,11 @@ class AudioPlayerService : Service() {
         return true
     }
 
-    private fun playCurrent() {
+    private fun playCurrent(startPositionMs: Long = 0L) {
         acquireWakeLock()
         pendingSyncedTrackReload = false
+        pendingResumePositionMs = 0L
+        val cleanStartPos = startPositionMs.coerceAtLeast(0L)
         com.jk.mediaplayer.data.OnlineLikedCacheManager.onUserPlaybackStarted()
         val tracks = _playlist.value
         if (tracks.isEmpty() || currentIndex !in tracks.indices) return
@@ -941,11 +994,14 @@ class AudioPlayerService : Service() {
             clearLoadingSpinner()
             prefsManager.recordTrackPlayed(track.id)
         }
-        persistCurrentPlaybackSession()
+        persistCurrentPlaybackSession(cleanStartPos)
         // This explicit track start supersedes any pending focus-gain resume from old media.
         resumeOnFocusGain = false
         // Clear the previous track's position so the UI never shows a stale time/progress
         playerController?.resetProgress()
+        if (cleanStartPos > 0L) {
+            playerController?.setRestoredProgress(cleanStartPos, track.duration)
+        }
         if (playHistory.lastOrNull() != currentIndex) {
             playHistory.addLast(currentIndex)
             if (playHistory.size > 120) playHistory.removeFirst()
@@ -962,11 +1018,12 @@ class AudioPlayerService : Service() {
             if (cachedOfflineFile != null && !com.jk.mediaplayer.party.PlayPartyManager.hasConnectedGuests()) {
                 pendingFallbackUrl = null
                 pendingFallbackHeaders = emptyMap()
-                updatePlaybackState(isPlaying = true, customPosition = 0L, buffering = false)
+                updatePlaybackState(isPlaying = true, customPosition = cleanStartPos, buffering = false)
                 updateTrackMetadataAndNotification(track, isPlaying = true)
                 playerController?.playMedia(
                     cachedOfflineFile.absolutePath,
                     Uri.fromFile(cachedOfflineFile),
+                    cleanStartPos,
                     audioOnly = true
                 )
                 com.jk.mediaplayer.extensions.MusicExtensionManager.parseExtensionPath(track.path)
@@ -1090,7 +1147,7 @@ class AudioPlayerService : Service() {
                         playerController?.playMedia(
                             proxiedUrl,
                             Uri.parse(proxiedUrl),
-                            0L,
+                            cleanStartPos,
                             null,
                             null,
                             headers,
@@ -1143,7 +1200,7 @@ class AudioPlayerService : Service() {
             }
             return
         }
-        playerController?.playMedia(track.path, track.uri, audioOnly = true)
+        playerController?.playMedia(track.path, track.uri, cleanStartPos, audioOnly = true)
         updateTrackMetadataAndNotification(track, isPlaying = true)
 
         // Asynchronously fetch online artwork and artist if local art is absent or artist is unknown
@@ -1349,12 +1406,20 @@ class AudioPlayerService : Service() {
     }
 
     fun seekTo(timeMs: Long) {
+        if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+            pendingResumePositionMs = timeMs.coerceAtLeast(0L)
+            playerController?.setRestoredProgress(pendingResumePositionMs)
+            updatePlaybackState(false, pendingResumePositionMs, buffering = false)
+            persistCurrentPlaybackPosition(pendingResumePositionMs)
+            return
+        }
         val isRemote = _currentTrack.value?.isRemoteTrack == true
         if (isRemote && playerController?.isPlaying?.value == true) {
             requestLoadingSpinner(delayMs = 600L)
         }
         playerController?.seekTo(timeMs)
         updatePlaybackState(playerController?.isPlaying?.value == true, timeMs, buffering = _isTrackLoading.value)
+        persistCurrentPlaybackPosition(timeMs)
         _currentTrack.value?.let { trk ->
             broadcastPartyControlIfHost(trk.id, playerController?.isPlaying?.value == true, timeMs, forceSeek = true)
         }
@@ -1898,12 +1963,16 @@ class AudioPlayerService : Service() {
         resumeOnFocusGain = false
         // Restored or web-synced session: load the active track instead of resuming stale media.
         if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+            val resumePos = pendingResumePositionMs.coerceAtLeast(0L)
             pendingSyncedTrackReload = false
-            playCurrent()
+            pendingResumePositionMs = 0L
+            playCurrent(startPositionMs = resumePos)
             return
         }
         val isCurrentlyPlaying = playerController?.isPlaying?.value == true
         if (isCurrentlyPlaying) {
+            // Save exact paused position for app restart & Media Server sync.
+            persistCurrentPlaybackPosition()
             // Keep audio focus while paused. Abandoning it made Android/MIUI tear the audio route
             // down (Bluetooth especially), so the next play needed ~0.5s before any sound.
             playerController?.togglePlayPause()
@@ -2126,6 +2195,7 @@ class AudioPlayerService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Swiping the app out of recents must stop playback and the service.
         // Without this the foreground service kept the process (and audio) alive indefinitely.
+        try { persistCurrentPlaybackPosition() } catch (_: Exception) {}
         try { playerController?.stop() } catch (_: Exception) {}
         abandonAudioFocus()
         AudioSession.close(this)
@@ -2140,6 +2210,7 @@ class AudioPlayerService : Service() {
     }
 
     override fun onDestroy() {
+        try { persistCurrentPlaybackPosition() } catch (_: Exception) {}
         super.onDestroy()
         if (instance == this) instance = null
         // A restarted service must post its notification again.
