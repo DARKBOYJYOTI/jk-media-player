@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +35,8 @@ import com.jk.mediaplayer.data.VideoMetadataManager
 import com.jk.mediaplayer.data.VideoThumbnailCache
 import com.jk.mediaplayer.model.VideoItem
 import com.jk.mediaplayer.ui.common.AppToast
+import com.jk.mediaplayer.ui.theme.LightTextPrimary
+import com.jk.mediaplayer.ui.theme.LightTextSecondary
 import com.jk.mediaplayer.ui.theme.VideoIndigo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,6 +50,17 @@ fun VideoInfoDialog(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val dialogBg = if (isDark) Color(0xFF13151E) else Color(0xFFFFFFFF)
+    val thumbBg = if (isDark) Color(0xFF1F2230) else Color(0xFFF0F2F6)
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+    val thumbBorderColor = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.10f)
+    val textPrimary = if (isDark) Color.White else LightTextPrimary
+    val textSecondary = if (isDark) Color.White.copy(alpha = 0.60f) else LightTextSecondary
+    val labelColor = if (isDark) Color.White.copy(alpha = 0.55f) else LightTextSecondary
+    val pathColor = if (isDark) Color.White.copy(alpha = 0.85f) else LightTextPrimary.copy(alpha = 0.85f)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val rowDividerColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.06f)
     var techSpecs by remember(video.id) {
         mutableStateOf<TechnicalVideoSpecs?>(null)
     }
@@ -70,9 +84,9 @@ fun VideoInfoDialog(
                 .wrapContentHeight()
                 .padding(vertical = if (isPortrait) 24.dp else 10.dp)
                 .clip(RoundedCornerShape(24.dp)),
-            color = Color(0xFF13151E),
+            color = dialogBg,
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+            border = BorderStroke(1.dp, borderColor)
         ) {
             Column(
                 modifier = Modifier
@@ -87,8 +101,8 @@ fun VideoInfoDialog(
                     // Video Thumbnail
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF1F2230),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                        color = thumbBg,
+                        border = BorderStroke(1.dp, thumbBorderColor),
                         modifier = Modifier.size(56.dp)
                     ) {
                         val thumbFile = remember(video.id) {
@@ -125,7 +139,7 @@ fun VideoInfoDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = video.title,
-                            color = Color.White,
+                            color = textPrimary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
@@ -134,7 +148,7 @@ fun VideoInfoDialog(
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = "${video.durationFormatted}  •  ${video.sizeFormatted}",
-                            color = Color.White.copy(alpha = 0.60f),
+                            color = textSecondary,
                             fontSize = 13.sp
                         )
                     }
@@ -143,7 +157,7 @@ fun VideoInfoDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.08f),
+                    color = dividerColor,
                     thickness = 1.dp
                 )
 
@@ -161,40 +175,40 @@ fun VideoInfoDialog(
                     val specs = techSpecs
                     val container = specs?.container?.ifEmpty { File(video.path).extension.uppercase() } ?: File(video.path).extension.uppercase()
 
-                    TechSpecRow(label = "Format / Container", value = container.ifEmpty { "VIDEO" })
-                    TechSpecDivider()
-                    TechSpecRow(label = "Resolution", value = specs?.resolution?.ifEmpty { video.resolution } ?: video.resolution)
-                    TechSpecDivider()
-                    TechSpecRow(label = "Video Codec", value = specs?.videoCodec?.ifEmpty { "H.264" } ?: "Loading...")
-                    TechSpecDivider()
-                    TechSpecRow(label = "Audio Tracks", value = "${specs?.audioCodec ?: "AAC"} • ${specs?.audioChannels ?: "Stereo (2.0)"}")
-                    TechSpecDivider()
-                    TechSpecRow(label = "Duration", value = video.durationFormatted)
-                    TechSpecDivider()
-                    TechSpecRow(label = "File Size", value = video.sizeFormatted)
+                    TechSpecRow(label = "Format / Container", value = container.ifEmpty { "VIDEO" }, labelColor = labelColor, valueColor = textPrimary)
+                    TechSpecDivider(rowDividerColor)
+                    TechSpecRow(label = "Resolution", value = specs?.resolution?.ifEmpty { video.resolution } ?: video.resolution, labelColor = labelColor, valueColor = textPrimary)
+                    TechSpecDivider(rowDividerColor)
+                    TechSpecRow(label = "Video Codec", value = specs?.videoCodec?.ifEmpty { "H.264" } ?: "Loading...", labelColor = labelColor, valueColor = textPrimary)
+                    TechSpecDivider(rowDividerColor)
+                    TechSpecRow(label = "Audio Tracks", value = "${specs?.audioCodec ?: "AAC"} • ${specs?.audioChannels ?: "Stereo (2.0)"}", labelColor = labelColor, valueColor = textPrimary)
+                    TechSpecDivider(rowDividerColor)
+                    TechSpecRow(label = "Duration", value = video.durationFormatted, labelColor = labelColor, valueColor = textPrimary)
+                    TechSpecDivider(rowDividerColor)
+                    TechSpecRow(label = "File Size", value = video.sizeFormatted, labelColor = labelColor, valueColor = textPrimary)
 
                     if (!specs?.bitrate.isNullOrBlank()) {
-                        TechSpecDivider()
-                        TechSpecRow(label = "Bitrate", value = specs!!.bitrate)
+                        TechSpecDivider(rowDividerColor)
+                        TechSpecRow(label = "Bitrate", value = specs!!.bitrate, labelColor = labelColor, valueColor = textPrimary)
                     }
 
                     if (!specs?.frameRate.isNullOrBlank()) {
-                        TechSpecDivider()
-                        TechSpecRow(label = "Frame Rate", value = specs!!.frameRate)
+                        TechSpecDivider(rowDividerColor)
+                        TechSpecRow(label = "Frame Rate", value = specs!!.frameRate, labelColor = labelColor, valueColor = textPrimary)
                     }
 
                     if (video.dateModifiedFormatted.isNotBlank()) {
-                        TechSpecDivider()
-                        TechSpecRow(label = "Date Modified", value = video.dateModifiedFormatted)
+                        TechSpecDivider(rowDividerColor)
+                        TechSpecRow(label = "Date Modified", value = video.dateModifiedFormatted, labelColor = labelColor, valueColor = textPrimary)
                     }
 
-                    TechSpecDivider()
+                    TechSpecDivider(rowDividerColor)
 
                     // File Location Row with 1-Tap Copy
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
                         Text(
                             text = "Location",
-                            color = Color.White.copy(alpha = 0.55f),
+                            color = labelColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -205,7 +219,7 @@ fun VideoInfoDialog(
                         ) {
                             Text(
                                 text = video.path.ifEmpty { video.uri.toString() },
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = pathColor,
                                 fontSize = 11.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -236,7 +250,10 @@ fun VideoInfoDialog(
                 // Bottom Action: Close Button
                 Button(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.buttonColors(containerColor = VideoIndigo),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VideoIndigo,
+                        contentColor = Color.White
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -254,7 +271,12 @@ fun VideoInfoDialog(
 }
 
 @Composable
-private fun TechSpecRow(label: String, value: String) {
+private fun TechSpecRow(
+    label: String,
+    value: String,
+    labelColor: Color,
+    valueColor: Color
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -264,13 +286,13 @@ private fun TechSpecRow(label: String, value: String) {
     ) {
         Text(
             text = label,
-            color = Color.White.copy(alpha = 0.55f),
+            color = labelColor,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium
         )
         Text(
             text = value,
-            color = Color.White,
+            color = valueColor,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold
         )
@@ -278,9 +300,9 @@ private fun TechSpecRow(label: String, value: String) {
 }
 
 @Composable
-private fun TechSpecDivider() {
+private fun TechSpecDivider(color: Color) {
     HorizontalDivider(
-        color = Color.White.copy(alpha = 0.06f),
+        color = color,
         thickness = 1.dp,
         modifier = Modifier.padding(vertical = 2.dp)
     )

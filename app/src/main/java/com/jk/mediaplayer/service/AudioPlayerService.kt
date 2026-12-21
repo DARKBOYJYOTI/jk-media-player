@@ -417,6 +417,7 @@ class AudioPlayerService : Service() {
                 currentIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                 if (session.source.isNotBlank()) _playbackSource.value = session.source
                 _currentTrack.value = track
+                pendingSyncedTrackReload = true
                 updatePlaybackState(false)
                 showNotification(track, false)
             }
@@ -454,14 +455,17 @@ class AudioPlayerService : Service() {
                 if (_currentTrack.value?.id == track.id && _playlist.value.size == queue.size && !pendingSyncedTrackReload) {
                     return@withContext
                 }
-                // Stop any previously loaded media so pressing Play loads the synced track instead of resuming the old one.
-                playerController?.stop()
+                // Cancel any in-flight resolve and detach stale media so pressing Play always loads
+                // the newly synced track instead of resuming a previous offline/online track.
+                extensionResolveJob?.cancel()
+                extensionResolveJob = null
+                resumeOnFocusGain = false
+                playerController?.clearLoadedMedia()
                 _playlist.value = queue
                 currentIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                 if (session.source.isNotBlank()) _playbackSource.value = session.source
                 _currentTrack.value = track
                 pendingSyncedTrackReload = true
-                playerController?.resetProgress()
                 updatePlaybackState(false, customPosition = 0L)
                 updateTrackMetadataAndNotification(track, false)
             }

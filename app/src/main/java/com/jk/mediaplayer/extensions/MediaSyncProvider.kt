@@ -178,32 +178,77 @@ class MediaSyncProvider : ContentProvider() {
 
     private fun handleSavePlaybackSession(prefs: PreferencesManager, arg: String?): Bundle {
         val obj = try { JSONObject(arg ?: "{}") } catch (_: Throwable) { JSONObject() }
-        val trackId = obj.optLong("trackId", 0L)
-        if (trackId == 0L) return Bundle().apply { putBoolean("ok", false) }
-        val index = obj.optInt("index", 0)
+        val index = obj.optInt("index", 0).coerceAtLeast(0)
         val source = obj.optString("source", "Web Server").ifBlank { "Web Server" }
-        val pIds = mutableListOf<Long>()
-        val idsArr = obj.optJSONArray("playlistIds")
-        if (idsArr != null) {
-            for (i in 0 until idsArr.length()) {
-                val v = idsArr.optLong(i, 0L)
-                if (v != 0L) pIds.add(v)
-            }
-        }
-        val remotes = mutableListOf<AudioItem>()
+
+        val remotesById = LinkedHashMap<Long, AudioItem>()
         val remArr = obj.optJSONArray("remoteTracks")
         if (remArr != null) {
             for (i in 0 until remArr.length()) {
                 val rObj = remArr.optJSONObject(i) ?: continue
-                parseRemoteAudioItem(rObj)?.let { remotes.add(it) }
+                parseRemoteAudioItem(rObj)?.let { remotesById[it.id] = it }
             }
         }
+
+        // Resolve activeTrack first so online tracks with string web IDs ("online:...") get
+        // their exact deterministic synthetic Long ID instead of failing with trackId == 0.
+        var trackId = obj.optLong("trackId", 0L)
+        val activeObj = obj.optJSONObject("activeTrack")
+        if (activeObj != null) {
+            if (activeObj.optBoolean("isOnline", false)) {
+                parseRemoteAudioItem(activeObj)?.let { item ->
+                    remotesById[item.id] = item
+                    trackId = item.id
+                }
+            } else {
+                val localId = activeObj.optLong("id", 0L)
+                if (localId != 0L) trackId = localId
+            }
+        }
+
+        // Prefer ordered queueItems (preserves mixed offline + online queue order),
+        // falling back to legacy numeric playlistIds for older web bundles.
+        val pIds = mutableListOf<Long>()
+        val queueArr = obj.optJSONArray("queueItems")
+        if (queueArr != null && queueArr.length() > 0) {
+            for (i in 0 until queueArr.length()) {
+                val qObj = queueArr.optJSONObject(i) ?: continue
+                if (qObj.optBoolean("isOnline", false)) {
+                    parseRemoteAudioItem(qObj)?.let { item ->
+                        remotesById[item.id] = item
+                        pIds.add(item.id)
+                    }
+                } else {
+                    val v = qObj.optLong("id", 0L)
+                    if (v != 0L) pIds.add(v)
+                }
+            }
+        } else {
+            val idsArr = obj.optJSONArray("playlistIds")
+            if (idsArr != null) {
+                for (i in 0 until idsArr.length()) {
+                    val v = idsArr.optLong(i, 0L)
+                    if (v != 0L) pIds.add(v)
+                }
+            }
+        }
+
+        if (trackId == 0L) {
+            trackId = pIds.getOrNull(index)
+                ?: remotesById.values.elementAtOrNull(index)?.id
+                ?: remotesById.values.firstOrNull()?.id
+                ?: 0L
+        }
+        if (trackId == 0L) return Bundle().apply { putBoolean("ok", false) }
+
+        val finalPlaylistIds = if (pIds.isEmpty()) listOf(trackId) else pIds
+        val resolvedIndex = finalPlaylistIds.indexOf(trackId).takeIf { it >= 0 } ?: index
         prefs.savePlaybackSession(
             trackId = trackId,
-            playlistIds = if (pIds.isEmpty()) listOf(trackId) else pIds,
-            index = index.coerceAtLeast(0),
+            playlistIds = finalPlaylistIds,
+            index = resolvedIndex,
             source = source,
-            remoteTracks = remotes
+            remoteTracks = remotesById.values.toList()
         )
         com.jk.mediaplayer.service.AudioPlayerService.syncSessionFromExternal()
         return Bundle().apply { putBoolean("ok", true) }
@@ -215,7 +260,7 @@ class MediaSyncProvider : ContentProvider() {
         val rawPath = obj.optString("path", "").trim()
         val path = when {
             rawPath.startsWith("jkext://") -> rawPath
-            authority.isNotBlank() && trackKey.isNotBlank() -> "jkext://$authority/$trackKey"
+            authority.isNotBlank() && trackKey.isNotBlank() -> MusicExtensionManager.buildExtensionPath(authority, trackKey)
             else -> return null
         }
         val id = MusicExtensionManager.syntheticIdForPath(path) ?: obj.optLong("id", path.hashCode().toLong())

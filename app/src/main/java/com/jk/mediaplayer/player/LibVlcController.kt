@@ -1447,10 +1447,33 @@ class LibVlcController(
         lastTimeChangedPosMs = -1L
         lastTimeChangedAtRealtimeMs = 0L
         cancelVolumeRamp()
-        if (player.isPlaying) player.stop()
+        if (player.isPlaying || player.media != null) {
+            try { player.stop() } catch (_: Throwable) {}
+        }
         _isPlaying.value = false
         try { currentPfd?.close() } catch (_: Exception) {}
         currentPfd = null
+    }
+
+    /**
+     * Stops playback and detaches any loaded media so a subsequent play/resume can never
+     * accidentally restart the previous track (e.g. after syncing a new track from Web Server).
+     */
+    fun clearLoadedMedia() {
+        stop()
+        val player = mediaPlayer
+        if (player != null) {
+            try {
+                player.media?.release()
+            } catch (_: Throwable) {}
+            try {
+                player.media = null
+            } catch (_: Throwable) {}
+        }
+        lastPlayedPath = ""
+        lastPlayedUri = null
+        hasEnded = false
+        resetProgress()
     }
 
     /**
