@@ -29,14 +29,16 @@ object CloudflareDohDns : Dns {
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
 
-    private val bootstrapDns = Dns { host ->
-        if (host.equals(DOH_HOST, ignoreCase = true)) {
-            listOf(
-                InetAddress.getByAddress(host, byteArrayOf(1, 1, 1, 1)),
-                InetAddress.getByAddress(host, byteArrayOf(1, 0, 0, 1))
-            )
-        } else {
-            Dns.SYSTEM.lookup(host)
+    private val bootstrapDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            return if (hostname.equals(DOH_HOST, ignoreCase = true)) {
+                listOf(
+                    InetAddress.getByAddress(hostname, byteArrayOf(1, 1, 1, 1)),
+                    InetAddress.getByAddress(hostname, byteArrayOf(1, 0, 0, 1))
+                )
+            } else {
+                Dns.SYSTEM.lookup(hostname)
+            }
         }
     }
 
