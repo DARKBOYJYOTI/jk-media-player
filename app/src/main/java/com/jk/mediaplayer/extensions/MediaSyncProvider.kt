@@ -46,6 +46,7 @@ class MediaSyncProvider : ContentProvider() {
             "toggle_favorite" -> handleToggleFavorite(prefs, arg)
             "record_play" -> handleRecordPlay(prefs, arg)
             "save_playback_session" -> handleSavePlaybackSession(prefs, arg)
+            "save_video_progress" -> handleSaveVideoProgress(prefs, arg)
             else -> Bundle().apply { putString("error", "Unknown method: $method") }
         }
     }
@@ -139,9 +140,26 @@ class MediaSyncProvider : ContentProvider() {
         prefs.getDisabledExtensionPackages().forEach { disabledExtArr.put(it) }
         root.put("disabledExtensionPackages", disabledExtArr)
 
+        val videoProgressObj = JSONObject()
+        prefs.getAllVideoResumePositions().forEach { (path, posMs) ->
+            videoProgressObj.put(path, posMs)
+        }
+        root.put("videoProgress", videoProgressObj)
+
         return Bundle().apply {
             putString("json", root.toString())
         }
+    }
+
+    private fun handleSaveVideoProgress(prefs: PreferencesManager, arg: String?): Bundle {
+        val obj = try { JSONObject(arg ?: "{}") } catch (_: Throwable) { JSONObject() }
+        val path = obj.optString("path", "").trim()
+        if (path.isBlank()) return Bundle().apply { putBoolean("ok", false) }
+        val positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L)
+        val durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
+        val effectivePos = if (durationMs > 0L && positionMs >= durationMs - 5_000L) 0L else positionMs
+        prefs.saveVideoResumePosition(path, effectivePos)
+        return Bundle().apply { putBoolean("ok", true) }
     }
 
     private fun handleToggleFavorite(prefs: PreferencesManager, arg: String?): Bundle {

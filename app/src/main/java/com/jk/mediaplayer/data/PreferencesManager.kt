@@ -135,6 +135,23 @@ class PreferencesManager(context: Context) {
         return prefs.getLong("resume_$path", 0L)
     }
 
+    /**
+     * Returns all saved video resume positions (path -> positionMs) for two-way sync with
+     * JK Media Server Extension.
+     */
+    fun getAllVideoResumePositions(): Map<String, Long> {
+        val out = HashMap<String, Long>()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith("resume_") && value is Long && value > 0L) {
+                val path = key.removePrefix("resume_")
+                if (path.isNotBlank()) {
+                    out[path] = value
+                }
+            }
+        }
+        return out
+    }
+
     fun isVideoNew(path: String, dateModified: Long): Boolean {
         if (path.isBlank()) return false
         // 1. Fast path: check age first. If older than 14 days (95%+ of library), return false instantly with 0 disk/SharedPreferences queries!
