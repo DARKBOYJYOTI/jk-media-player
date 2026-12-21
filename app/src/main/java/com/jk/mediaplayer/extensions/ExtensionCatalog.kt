@@ -63,11 +63,11 @@ object ExtensionCatalog {
             authority = "com.jk.jkmextension.provider",
             type = "music",
             targets = listOf("music"),
-            version = "1.2.3",
-            versionCode = 6L,
-            apkUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/download/v1.2.3/jkm-extension-v1.2.3.apk",
-            releasePageUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/tag/v1.2.3",
-            changelog = "Online Albums, Mood chips, Trending tracks, and Shorts/Live YouTube URL support."
+            version = "1.2.4",
+            versionCode = 7L,
+            apkUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/download/v1.2.4/jkm-extension-v1.2.4.apk",
+            releasePageUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/tag/v1.2.4",
+            changelog = "IPv4-first Cloudflare DNS-over-HTTPS (DoH) resolver and cellular-safe timeouts for reliable 5G playback."
         ),
         CatalogExtension(
             id = "jk-media-server",
@@ -79,10 +79,10 @@ object ExtensionCatalog {
             targets = listOf("music", "video"),
             version = "1.0.0",
             versionCode = 1L,
-            apkUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/latest",
-            releasePageUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases",
+            apkUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/tag/server-v1.0.0",
+            releasePageUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/tag/server-v1.0.0",
             assetPrefix = "jk-server-extension",
-            changelog = "Unified Music & Videos Web UI, live audio remuxing, mDNS (.local), two-way sync, and light/dark themes."
+            changelog = "Initial release: Unified Music & Videos Web UI, live fMP4 audio remuxing (MKV/AC3/EAC3/DTS), WebVTT subtitles, mDNS (.local), two-way playback & progress sync, and light/dark themes."
         )
     )
 
