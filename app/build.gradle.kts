@@ -158,6 +158,9 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    // OkHttp (already transitively bundled via Coil; explicit for Cloudflare DoH + stream proxy)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
     testImplementation("junit:junit:4.13.2")
 
     // Debugging

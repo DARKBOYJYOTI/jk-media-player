@@ -334,7 +334,7 @@ object MusicExtensionManager {
 
     suspend fun resolveStream(context: Context, extensionPath: String): ResolvedStream? = withContext(Dispatchers.IO) {
         val (authority, remoteId) = parseExtensionPath(extensionPath) ?: return@withContext null
-        withTimeoutOrNull(14_000L) {
+        withTimeoutOrNull(24_000L) {
             try {
                 val uri = Uri.parse("content://$authority")
                 val res = context.contentResolver.call(uri, METHOD_RESOLVE, remoteId, null) ?: return@withTimeoutOrNull null
@@ -363,7 +363,7 @@ object MusicExtensionManager {
         val enabled = getEnabledExtensions(context)
         if (enabled.isEmpty()) return@withContext null
         for (ext in enabled) {
-            val resolved = withTimeoutOrNull(18_000L) {
+            val resolved = withTimeoutOrNull(24_000L) {
                 try {
                     val uri = Uri.parse("content://${ext.authority}")
                     val res = context.contentResolver.call(uri, METHOD_RESOLVE, url.trim(), null) ?: return@withTimeoutOrNull null

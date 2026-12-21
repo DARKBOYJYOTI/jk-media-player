@@ -341,7 +341,11 @@ class AudioPlayerService : Service() {
                         pendingFallbackUrl = null
                         pendingFallbackHeaders = emptyMap()
                         requestLoadingSpinner(delayMs = 500L)
-                        playerController?.playMedia(fallback, Uri.parse(fallback), 0L, null, null, fbHeaders)
+                        val proxiedFallback = com.jk.mediaplayer.util.OnlineStreamProxy.wrapIfEligible(
+                            fallback,
+                            fbHeaders
+                        )
+                        playerController?.playMedia(proxiedFallback, Uri.parse(proxiedFallback), 0L, null, null, fbHeaders)
                     } else {
                         clearLoadingSpinner()
                         if (_currentTrack.value?.isRemoteTrack == true &&
@@ -796,9 +800,13 @@ class AudioPlayerService : Service() {
                         resolved.userAgent?.let { put("User-Agent", it) }
                     }
                     updateTrackMetadataAndNotification(updatedItem, isPlaying = true)
-                    playerController?.playMedia(
+                    val proxiedExtUrl = com.jk.mediaplayer.util.OnlineStreamProxy.wrapIfEligible(
                         resolved.streamUrl,
-                        Uri.parse(resolved.streamUrl),
+                        headers
+                    )
+                    playerController?.playMedia(
+                        proxiedExtUrl,
+                        Uri.parse(proxiedExtUrl),
                         0L,
                         null,
                         null,
@@ -1052,9 +1060,13 @@ class AudioPlayerService : Service() {
                                 hostFirstAudioDeferred = warmDef
                                 partyWarmMuted = true
                                 playerController?.setVolume(0)
-                                playerController?.playMedia(
+                                val proxiedHostUrl = com.jk.mediaplayer.util.OnlineStreamProxy.wrapIfEligible(
                                     resolved.streamUrl,
-                                    Uri.parse(resolved.streamUrl),
+                                    headers
+                                )
+                                playerController?.playMedia(
+                                    proxiedHostUrl,
+                                    Uri.parse(proxiedHostUrl),
                                     0L,
                                     null,
                                     null,
@@ -1071,9 +1083,13 @@ class AudioPlayerService : Service() {
                             }
                         }
                     } else {
-                        playerController?.playMedia(
+                        val proxiedUrl = com.jk.mediaplayer.util.OnlineStreamProxy.wrapIfEligible(
                             resolved.streamUrl,
-                            Uri.parse(resolved.streamUrl),
+                            headers
+                        )
+                        playerController?.playMedia(
+                            proxiedUrl,
+                            Uri.parse(proxiedUrl),
                             0L,
                             null,
                             null,
@@ -1461,10 +1477,14 @@ class AudioPlayerService : Service() {
                     val headers = buildMap {
                         resolved.userAgent?.let { put("User-Agent", it) }
                     }
+                    val proxiedGuestUrl = com.jk.mediaplayer.util.OnlineStreamProxy.wrapIfEligible(
+                        resolved.streamUrl,
+                        headers
+                    )
                     PreparedGuestMedia(
                         prepareId = prep.prepareId,
-                        path = resolved.streamUrl,
-                        uri = Uri.parse(resolved.streamUrl),
+                        path = proxiedGuestUrl,
+                        uri = Uri.parse(proxiedGuestUrl),
                         headers = headers,
                         positionMs = prep.positionMs,
                         autoPlay = prep.autoPlay

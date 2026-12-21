@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
@@ -18,14 +19,32 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  */
 object NetworkMonitor {
 
+    private fun hasUsableInternet(caps: NetworkCapabilities): Boolean {
+        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        if (!hasInternet) return false
+        val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        if (!hasTransport) return false
+        // On some 5G cellular carriers (e.g. Airtel 5G / Dual-SIM / Private DNS), Android's
+        // NET_CAPABILITY_VALIDATED captive-portal probe lags behind real connectivity. Require
+        // NOT_SUSPENDED instead of hard-blocking on VALIDATED so online streams aren't skipped.
+        val notSuspended = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+        } else {
+            true
+        }
+        return notSuspended
+    }
+
     fun isOnlineNow(context: Context): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return false
             val active = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(active) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            hasUsableInternet(caps)
         } catch (_: Exception) {
             false
         }
@@ -55,9 +74,7 @@ object NetworkMonitor {
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                val online = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                trySend(online || isOnlineNow(appContext))
+                trySend(hasUsableInternet(networkCapabilities) || isOnlineNow(appContext))
             }
         }
 
