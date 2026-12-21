@@ -5,14 +5,13 @@
 <h1 align="center">JK Media Player — Open-Source Music &amp; Video Player for Android</h1>
 
 <p align="center">
-  A free, ad-free, open-source music player and video player for Android. Built with Kotlin, Jetpack
-  Compose (Material 3) and the LibVLC Android NDK engine, it plays local audio and video offline,
-  handles MKV, MP4, AVI, FLV, WMV, MOV, TS and WebM, shows synchronized lyrics, and keeps working
-  without accounts, trackers or cloud lock-in.
+  A free, ad-free, open-source music and video player for Android built with Kotlin, Jetpack Compose
+  (Material 3), and the LibVLC Android NDK engine. Play local audio and video offline, stream over
+  your local Wi-Fi or optional extensions, and stay completely free of accounts, ads, or trackers.
 </p>
 
 <p align="center">
-  <a href="https://github.com/darkboyjyoti/jk-media-player/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.1-FA2D48?style=flat-square&logo=android" alt="Download APK" /></a>
+  <a href="https://github.com/DARKBOYJYOTI/jk-media-player/releases/latest"><img src="https://img.shields.io/github/v/release/DARKBOYJYOTI/jk-media-player?style=flat-square&color=FA2D48&logo=android&label=Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-536DFE?style=flat-square" alt="License: GPLv3" /></a>
   <a href="https://kotlinlang.org"><img src="https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=flat-square&logo=kotlin" alt="Kotlin" /></a>
   <a href="https://developer.android.com/jetpack/compose"><img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose" alt="Jetpack Compose" /></a>
@@ -23,56 +22,66 @@
 
 ## Overview
 
-Most media players on Android either focus only on music or only on video. **JK Media Player** combines both into a single lightweight package using a **Dual-Launcher Architecture**:
-- **Music Launcher (`.MusicLauncher`)**: Opens directly into a clean, modern music experience with synced lyrics, dynamic artwork mesh gradients, and bit-perfect audio output.
-- **Video Launcher (`.VideoLauncher`)**: Opens directly into a directory-based video explorer with gesture controls, +200% LibVLC volume boost, hardware decoding, and subtitle support.
+**JK Media Player** combines a dedicated music player and a full-featured video player into one lightweight APK using a **Dual-Launcher Architecture**:
 
-Both launchers share the same underlying audio service, playback queue, and local metadata cache without getting in each other's way.
+- **JK Music (`.MusicLauncher`)**: Opens directly into an audio-first music experience with dynamic mesh artwork gradients, synchronized lyrics, bit-perfect playback, and persistent queue/position resume.
+- **JK Videos (`.VideoLauncher`)**: Opens directly into a folder-based video explorer with gesture controls, +200% LibVLC software preamp boost, live keyframe scrubbing, hardware decoding, and multi-script subtitle rendering.
 
----
-
-## Why JK Media Player
-
-- **One app, two focused launchers.** A music launcher for songs, albums, artists, folders, playlists and synced lyrics, and a separate video launcher for folders and files. Each opens straight into its own experience instead of burying everything behind one mixed home screen.
-- **Open source and auditable.** GPLv3, built in public, with no hidden SDKs.
-- **No ads, no trackers, no account.** Nothing phones home. Online artwork and lyrics are optional and off the critical path.
-- **Offline first.** The library is read through Android MediaStore, so playback starts without a network.
-- **Universal decoding.** LibVLC handles the containers and codecs that hardware decoders reject, with automatic software fallback.
-- **Made for big local libraries.** Blacklist folders and files, ignore very short clips, resume where you stopped, and scan without duplicate entries.
+Both launchers share the same local metadata engine, extension catalog, and two-way sync layer while staying cleanly separated.
 
 ---
 
 ## Key Features
 
-### 🎵 Music Experience
-* **Audio-First Design**: Strict file filtering prevents video files from cluttering your music library.
-* **Now-Playing Sheet**: Dynamic mesh ambient gradient that matches album art, circular play/pause button, and 1:1 real-time drag physics.
-* **Synchronized Lyrics**: Free online synchronized karaoke lyrics via public LRCLIB integration, with tap-to-seek support.
-* **Bit-Perfect Playback**: Direct native Android `AudioTrack` output stream with zero software DSP distortion.
-* **Up Next Queue**: Reorder, remove, or jump to tracks on the fly with drag handles.
-* **Built-in Ringtone Maker**: Fast audio trimmer with milliseconds precision that outputs clean `.mp3` files directly to your system ringtone library.
-* **Play Party (Beta)**: Listen together across multiple Android phones over local Wi-Fi or Mobile Hotspot with 4-digit room pairing, local audio caching, read-only guest lock, and optional Host volume sync.
+### Music Experience
+- **Audio-First Library**: Strict audio filtering keeps video files out of your music library, with support for Songs, Albums, Artists, Folders, Playlists, and Blacklisting.
+- **Now-Playing Sheet**: Dynamic mesh ambient gradients extracted from album art, smooth 1:1 drag physics, and full Light/Dark theme support.
+- **Persistent Playback & Position Resume**: Automatically saves your active track, queue, and exact playback position (`positionMs`) across pauses, seeks, and app restarts.
+- **Synchronized Lyrics**: Free online karaoke lyrics via public LRCLIB integration with tap-to-seek support.
+- **Bit-Perfect Audio & Up Next Queue**: Direct native Android `AudioTrack` output, drag-to-reorder Up Next queue, and built-in millisecond-precision **Ringtone Maker**.
+- **Play Party (Beta)**: Listen together across multiple Android devices over local Wi-Fi or Mobile Hotspot with 4-digit room pairing, local audio caching, read-only guest lock, and optional Host volume sync.
+- **Resilient Online Playback**: End-to-end Cloudflare DNS-over-HTTPS (`1.1.1.1`) with IPv4-first resolution, localhost stream proxy, and automatic offline caching for liked online songs.
 
-### 🧩 Extensions (Optional Online Music)
-JK Media Player stays 100% offline-first out of the box. If you also want online music search, streaming, Up Next radio, and personalized online Quick Picks, install the official companion extension:
-* **JKM Extension Repository**: [DARKBOYJYOTI/jkm-extension](https://github.com/DARKBOYJYOTI/jkm-extension)
-* **Download Latest Signed APK**: [JKM Extension Releases](https://github.com/DARKBOYJYOTI/jkm-extension/releases/latest)
-* After installing the extension APK, open **JK Music → Settings → Extensions** to enable/disable it or check for updates directly inside the app.
-
-### 🎬 Video Experience
-* **Universal Codec Decoding**: Powered by LibVLC 3.7.8 for smooth playback of MKV, MP4, AVI, FLV, WMV, MOV, TS, WebM, and more.
-* **Hardware Acceleration**: Full support for MediaCodec hardware decoding with automatic software fallback and live HW/SW mode sync.
-* **Intuitive Gestures**:
+### Video Experience
+- **Universal Codec Decoding**: Powered by LibVLC 3.7.8 for MKV, MP4, AVI, FLV, WMV, MOV, TS, WebM, and more.
+- **Hardware Acceleration & Live Scrubbing**: MediaCodec hardware decoding with automatic software fallback, plus throttled live keyframe scrubbing with automatic scrub audio muting.
+- **Intuitive Gestures**:
   - Left edge swipe: Screen brightness.
-  - Right edge swipe: Media volume (0–100%) and LibVLC software preamp boost (101–200%).
-  - Horizontal swipe: Scrubbing with high-precision time preview.
+  - Right edge swipe: Volume (0–100%) and LibVLC software boost (101–200%).
+  - Horizontal swipe: Precision timeline scrubbing.
   - Double tap: ±10s seeking.
-* **Aspect Ratio & Zoom**: One-tap toggling between Fit, Stretch, and Cropped plus smooth pinch-to-zoom while keeping subtitles anchored on screen.
-* **Multi-Script Subtitles & Audio**: Load embedded `.ass` / `.ssa` / `.srt` tracks (including Hindi/Devanagari, Bengali, Arabic, CJK via Fontconfig with non-blocking background font caching) or pick external `.srt` / `.vtt` files.
-* **Picture-in-Picture & Background Audio**: Seamless PiP with optional Auto-PiP toggle in Settings, plus background audio playback with system media controls.
-* **Picture Profiles**: Native LibVLC Standard, Vivid, and Cinema color profiles with automatic software pipeline handoff.
-* **Quick Action Menus & Onboarding**: Long-press bottom action sheets across folders, videos, and search, guided onboarding with Music/Video blacklisting, and a daily GitHub Releases update checker.
-* **Media Info Dialog**: Instant on-device hardware specs showing container, video/audio codecs, resolution, bitrate, and frame rate without network calls.
+- **Aspect Ratio, Zoom & Picture Profiles**: Fit / Stretch / Cropped modes, smooth pinch-to-zoom, and native Standard / Vivid / Cinema color profiles.
+- **Multi-Script Subtitles & Audio Tracks**: Embedded `.ass` / `.ssa` / `.srt` tracks (Devanagari, Bengali, Arabic, CJK via Fontconfig) and external `.srt` / `.vtt` files.
+- **PiP, Background Audio & Media Info**: Seamless Picture-in-Picture (with optional Auto-PiP), background audio playback, and a theme-aware on-device Media Info dialog.
+
+### Official Extensions Ecosystem
+JK Media Player stays 100% offline-first out of the box. Install official companion extensions from [**DARKBOYJYOTI/jkm-extension**](https://github.com/DARKBOYJYOTI/jkm-extension) and manage them directly under **Settings → Extensions** (in both JK Music and JK Videos):
+
+| Extension | Target | Highlights |
+| :--- | :--- | :--- |
+| **JKM Online Music** | JK Music | Online search, Quick Picks, Mood mixes, Trending, New Releases, Up Next radio, and offline caching for liked online tracks |
+| **JK Media Server** | JK Music & JK Videos | Local Wi-Fi streaming to desktop & mobile browsers via a Svelte 5 Web UI, live fMP4 audio remuxing (AC3/EAC3/DTS/Dual-Audio), FFmpeg embedded & external WebVTT subtitles, mDNS (`jkmedia.local`), password-protected sessions, and real-time two-way sync (music queue/position, likes, playlists, and video watch progress) |
+
+---
+
+## Repository Structure
+
+```text
+jk-media-player/
+├── app/                     # Main Android application module (Kotlin + Jetpack Compose)
+├── assets/                  # App icons and branding assets
+├── licenses/                # Third-party font and library licenses
+├── .github/workflows/
+│   ├── dev-build.yml        # Automated signed dev builds on push to `dev`
+│   └── android.yml          # Manual release workflow (creates signed GitHub Releases)
+├── build.gradle.kts
+└── settings.gradle.kts
+```
+
+### Branching & Release Workflow
+- **`main`**: Production-ready branch used for official tagged GitHub Releases (`vX.Y.Z`).
+- **`dev`**: Active development branch; pushes trigger automated `Dev build` CI artifacts.
+- **Releasing**: Fast-forward merge `dev` into `main`, bump `versionCode` / `versionName` in `app/build.gradle.kts`, and run the **Android build** workflow (`build_type: release`, `release_tag: vX.Y.Z`).
 
 ---
 
@@ -83,10 +92,10 @@ JK Media Player stays 100% offline-first out of the box. If you also want online
 | **Language** | Kotlin 2.2.10 |
 | **UI Framework** | Jetpack Compose (BOM 2024.10.00) + Material 3 |
 | **Media Core** | LibVLC Android NDK (`org.videolan.android:libvlc-all:3.7.8`) |
-| **Build Toolchain** | Android Gradle Plugin 8.10.1 / Gradle 8.11.1 |
+| **Networking** | OkHttp + Cloudflare DoH (`1.1.1.1`) + Localhost Stream Proxy |
 | **Image Loading** | Coil 2.7.0 (with `VideoFrameDecoder`) |
-| **Media Service** | AndroidX Media (`MediaSessionCompat`, Foreground Playback Service) |
-| **SDK Levels** | Compile SDK: Android 16 (API 36) / Target SDK: Android 15 (API 35) / Min SDK: Android 7.0 (API 24) |
+| **Build Toolchain** | Android Gradle Plugin 8.10.1 / Gradle 8.11.1 |
+| **SDK Levels** | Compile SDK 36 (Android 16) / Target SDK 35 / Min SDK 24 (Android 7.0) |
 
 ---
 
@@ -94,86 +103,38 @@ JK Media Player stays 100% offline-first out of the box. If you also want online
 
 ### Prerequisites
 - Android Studio Ladybug (or newer)
-- JDK 17 or higher
-- Android SDK with Platform 36
+- JDK 17+
+- Android SDK Platform 36
 
-### Build Steps
+### Build Commands
+```bash
+git clone https://github.com/DARKBOYJYOTI/jk-media-player.git
+cd jk-media-player
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/darkboyjyoti/jk-media-player.git
-   cd jk-media-player
-   ```
+# Debug APK
+./gradlew assembleDebug
 
-2. **Build Debug APK:**
-   ```bash
-   ./gradlew assembleDebug
-   ```
-
-3. **Build Optimized Release APK:**
-   ```bash
-   ./gradlew assembleRelease
-   ```
-   The generated release APKs will be available in:
-   `app/build/outputs/apk/release/`
+# Signed Release APK (requires signing env vars or keystore.properties)
+./gradlew assembleRelease
+```
 
 ---
 
 ## Privacy & Permissions
 
-JK Media Player respects user privacy:
-- **No telemetry, trackers, or analytics**.
-- **No user accounts or logins required**.
-- **No API keys or cloud dependencies**: Metadata and lyrics are fetched through open public endpoints (LRCLIB, iTunes Search API, Deezer).
-- Storage permissions are strictly used to discover and play local media files on your device.
+- **No telemetry, ads, or analytics.**
+- **No user accounts or cloud lock-in.**
+- Optional online artwork and lyrics use public endpoints (LRCLIB, iTunes Search API, Deezer).
+- Storage permissions are used strictly to discover and play local media files.
 
 ---
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0 (GPLv3)**.
-See the [LICENSE](LICENSE) file for details.
-
-In plain words:
-
-- **You can use, copy, modify and redistribute** this app, including for your own project.
-- **You must keep it open source.** Any derivative work you distribute has to stay under GPLv3 and you have to publish its source.
-- **You must keep the credits.** Copyright notices, the licence text and the third-party acknowledgements below stay in place, so the original project is credited.
-- **No warranty.** The software is provided as is, without any guarantee.
-
-If you only want permissive reuse and do not care whether forks stay open, a permissive licence (Apache-2.0) would fit better. GPLv3 is the right choice when the goal is: fork it, improve it, but keep it open and keep the credit.
+Licensed under the **GNU General Public License v3.0 (GPLv3)**. See [LICENSE](LICENSE) for full terms.
 
 ### Third-Party Acknowledgments
-- **LibVLC / VideoLAN**: Multimedia engine licensed under LGPL v2.1+ / GPL v3 ([videolan.org](https://www.videolan.org/)).
-- **JAudiotagger**: Audio metadata & tag editing library licensed under LGPL v2.1+.
-- **Inter**: Typeface by Rasmus Andersson, licensed under the SIL Open Font License 1.1. Full licence text: [`licenses/Inter-OFL.txt`](licenses/Inter-OFL.txt).
-- **LRCLIB**: Synchronized lyrics database.
-- **Coil**: Kotlin image loading library (Apache 2.0).
-- **Material Design Icons**: Google Apache 2.0 icons.
-- **AndroidX / Jetpack Compose**: Apache 2.0.
-
----
-
-## Development Note
-
-Parts of this project were developed with the help of AI tools.
-
----
-
-## FAQ
-
-**Is JK Media Player free?**
-Yes. It is free and open source under GPLv3, with no ads, no subscriptions and no paid tiers.
-
-**Does it collect data?**
-No telemetry, no analytics, no accounts. Artwork and lyrics lookups are optional HTTPS requests to public endpoints (LRCLIB, iTunes Search, Deezer) and can be avoided by keeping the device offline.
-
-**Does it play MKV, AVI, FLV, TS and subtitles?**
-Yes. Video playback runs on LibVLC, so most containers and codecs decode without conversion, and embedded or external `.srt` / `.vtt` subtitles can be attached.
-
-**Can I build my own version?**
-Yes. Clone the repository and run `./gradlew assembleRelease`, or download an APK from the releases page.
-
-**Can I fork it for my own app?**
-Yes, under GPLv3: keep the source open, keep the copyright notices and credit this project.
-
+- **LibVLC / VideoLAN** (LGPL v2.1+ / GPL v3)
+- **JAudiotagger** (LGPL v2.1+)
+- **Inter** typeface by Rasmus Andersson ([SIL OFL 1.1](licenses/Inter-OFL.txt))
+- **LRCLIB**, **Coil** (Apache 2.0), **OkHttp** (Apache 2.0), **AndroidX / Jetpack Compose** (Apache 2.0)
