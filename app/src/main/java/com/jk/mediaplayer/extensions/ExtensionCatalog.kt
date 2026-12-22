@@ -63,11 +63,11 @@ object ExtensionCatalog {
             authority = "com.jk.jkmextension.provider",
             type = "music",
             targets = listOf("music"),
-            version = "1.2.4",
-            versionCode = 7L,
-            apkUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/download/v1.2.4/jkm-extension-v1.2.4.apk",
-            releasePageUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/tag/v1.2.4",
-            changelog = "IPv4-first Cloudflare DNS-over-HTTPS (DoH) resolver and cellular-safe timeouts for reliable 5G playback."
+            version = "1.2.5",
+            versionCode = 8L,
+            apkUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/download/v1.2.5/jkm-extension-v1.2.5.apk",
+            releasePageUrl = "https://github.com/DARKBOYJYOTI/jkm-extension/releases/tag/v1.2.5",
+            changelog = "Upgraded InnerTubeX to v0.14.0, replaced DoH with zero-overhead IPv4-first system DNS, and added 20-minute stream URL cache."
         ),
         CatalogExtension(
             id = "jk-media-server",
