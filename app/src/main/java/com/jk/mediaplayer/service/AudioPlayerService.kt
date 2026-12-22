@@ -352,7 +352,7 @@ class AudioPlayerService : Service() {
                     } else if (
                         curTrack != null &&
                         com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(curTrack.path) &&
-                        !com.jk.mediaplayer.party.PlayPartyManager.isGuest() &&
+                        !(com.jk.mediaplayer.party.PlayPartyManager.partyState.value.role == com.jk.mediaplayer.party.PartyRole.GUEST) &&
                         retriedOnlineTrackId != curTrack.id &&
                         com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this@AudioPlayerService)
                     ) {
@@ -1016,7 +1016,7 @@ class AudioPlayerService : Service() {
     }
 
     private fun scheduleNextOnlineTrackPrefetch() {
-        if (com.jk.mediaplayer.party.PlayPartyManager.isGuest()) return
+        if ((com.jk.mediaplayer.party.PlayPartyManager.partyState.value.role == com.jk.mediaplayer.party.PartyRole.GUEST)) return
         prefetchNextJob?.cancel()
         prefetchNextJob = scope.launch(Dispatchers.IO) {
             delay(2_500L)
