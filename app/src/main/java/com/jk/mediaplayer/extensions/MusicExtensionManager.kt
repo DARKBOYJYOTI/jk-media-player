@@ -332,19 +332,80 @@ object MusicExtensionManager {
         }
     }
 
-    suspend fun resolveStream(context: Context, extensionPath: String): ResolvedStream? = withContext(Dispatchers.IO) {
+    private data class CachedResolvedStream(
+        val stream: ResolvedStream,
+        val cachedAtMs: Long,
+        val expiresAtMs: Long
+    )
+
+    private const val STREAM_CACHE_MAX_SIZE = 48
+    private const val STREAM_CACHE_TTL_MS = 20 * 60 * 1000L
+    private const val STREAM_EXPIRE_SAFETY_MARGIN_MS = 5 * 60 * 1000L
+    private val resolvedStreamCache = java.util.concurrent.ConcurrentHashMap<String, CachedResolvedStream>()
+    private val inFlightPrefetches = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun computeStreamExpiryMs(streamUrl: String, nowMs: Long): Long {
+        val defaultExpiry = nowMs + STREAM_CACHE_TTL_MS
+        val expireSec = Regex("[?&]expire=(\\d+)").find(streamUrl)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: return defaultExpiry
+        val urlExpiryMs = expireSec * 1000L - STREAM_EXPIRE_SAFETY_MARGIN_MS
+        return minOf(defaultExpiry, urlExpiryMs).coerceAtLeast(nowMs + 60_000L)
+    }
+
+    fun invalidateCachedStream(extensionPath: String) {
+        resolvedStreamCache.remove(extensionPath)
+    }
+
+    suspend fun prefetchStream(context: Context, extensionPath: String) {
+        if (!isExtensionPath(extensionPath)) return
+        val nowMs = System.currentTimeMillis()
+        resolvedStreamCache[extensionPath]?.let { cached ->
+            if (nowMs < cached.expiresAtMs) return
+        }
+        if (!inFlightPrefetches.add(extensionPath)) return
+        try {
+            resolveStream(context, extensionPath, forceRefresh = false)
+        } catch (_: Throwable) {
+        } finally {
+            inFlightPrefetches.remove(extensionPath)
+        }
+    }
+
+    suspend fun resolveStream(
+        context: Context,
+        extensionPath: String,
+        forceRefresh: Boolean = false
+    ): ResolvedStream? = withContext(Dispatchers.IO) {
         val (authority, remoteId) = parseExtensionPath(extensionPath) ?: return@withContext null
+        val nowMs = System.currentTimeMillis()
+        if (forceRefresh) {
+            resolvedStreamCache.remove(extensionPath)
+        } else {
+            resolvedStreamCache[extensionPath]?.let { cached ->
+                if (nowMs < cached.expiresAtMs) {
+                    return@withContext cached.stream
+                } else {
+                    resolvedStreamCache.remove(extensionPath)
+                }
+            }
+        }
         withTimeoutOrNull(24_000L) {
             try {
                 val uri = Uri.parse("content://$authority")
-                val res = context.contentResolver.call(uri, METHOD_RESOLVE, remoteId, null) ?: return@withTimeoutOrNull null
+                val extras = if (forceRefresh) {
+                    android.os.Bundle().apply { putBoolean("force_refresh", true) }
+                } else {
+                    null
+                }
+                val res = context.contentResolver.call(uri, METHOD_RESOLVE, remoteId, extras)
+                    ?: return@withTimeoutOrNull null
                 val streamUrl = res.getString("stream_url")?.trim().orEmpty()
                 if (!isSafeStreamUrl(streamUrl)) return@withTimeoutOrNull null
                 val fallbackUrl = res.getString("fallback_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
                 val userAgent = res.getString("user_agent")?.trim()?.takeIf { it.isNotBlank() }
                 val durationMs = res.getLong("duration_ms", 0L).coerceAtLeast(0L)
                 val artworkUrl = res.getString("artwork_url")?.trim()?.takeIf { isSafeStreamUrl(it) }
-                ResolvedStream(
+                val resolved = ResolvedStream(
                     streamUrl = streamUrl,
                     fallbackUrl = fallbackUrl,
                     userAgent = userAgent,
@@ -353,6 +414,17 @@ object MusicExtensionManager {
                     title = res.getString("title")?.trim()?.takeIf { it.isNotBlank() },
                     artist = res.getString("artist")?.trim()?.takeIf { it.isNotBlank() }
                 )
+                if (resolvedStreamCache.size >= STREAM_CACHE_MAX_SIZE) {
+                    val oldestKey = resolvedStreamCache.entries.minByOrNull { it.value.cachedAtMs }?.key
+                    if (oldestKey != null) resolvedStreamCache.remove(oldestKey)
+                }
+                val cacheNow = System.currentTimeMillis()
+                resolvedStreamCache[extensionPath] = CachedResolvedStream(
+                    stream = resolved,
+                    cachedAtMs = cacheNow,
+                    expiresAtMs = computeStreamExpiryMs(streamUrl, cacheNow)
+                )
+                resolved
             } catch (_: Exception) {
                 null
             }

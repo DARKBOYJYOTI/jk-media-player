@@ -916,9 +916,9 @@ class LibVlcController(
                 ".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".opus", ".wma", ".alac", ".dsd"
             ).any { path.endsWith(it, true) }
             if (isOnlineStream) {
-                // Symmetric audio caching (1200ms) across Host & Guest ensures identical
-                // speaker-to-clock pipeline delay; HD online videos keep 5000ms.
-                media.addOption(":network-caching=${if (audioOnly) 1200 else 5000}")
+                // Symmetric audio caching (900ms) across Host & Guest gives faster online start
+                // while keeping speaker-to-clock pipeline delay identical; HD online videos keep 5000ms.
+                media.addOption(":network-caching=${if (audioOnly) 900 else 5000}")
                 media.addOption(":http-reconnect")
                 httpHeaders["User-Agent"]?.let { media.addOption(":http-user-agent=$it") }
                 httpHeaders["Referer"]?.let { media.addOption(":http-referrer=$it") }

@@ -15,11 +15,19 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Lightweight localhost HTTP proxy for online extension audio streams so LibVLC streams through
- * OkHttp + [CloudflareDohDns] (IPv4-first Cloudflare DoH) instead of Android's system DNS /
- * native C sockets. Fixes Airtel 5G IPv6-vs-IPv4 HTTP 403 mismatches and ISP DNS stalls while
- * preserving Range seeking, clean cancellation on track skip, and bypassing HLS/LAN/local URLs.
+ * OkHttp with zero-overhead IPv4-first system DNS instead of native C sockets. Fixes Airtel 5G
+ * IPv6-vs-IPv4 HTTP 403 mismatches while preserving Android's native DNS cache, local ISP GGC
+ * routing, Range seeking, clean cancellation on track skip, and bypassing HLS/LAN/local URLs.
  */
 object OnlineStreamProxy {
+
+    private val ipv4FirstDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            return okhttp3.Dns.SYSTEM.lookup(hostname).sortedBy { addr ->
+                if (addr is java.net.Inet4Address) 0 else 1
+            }
+        }
+    }
 
     private data class UpstreamEntry(
         val url: String,
@@ -40,7 +48,7 @@ object OnlineStreamProxy {
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .dns(CloudflareDohDns)
+            .dns(ipv4FirstDns)
             .connectionPool(ConnectionPool(5, 30, TimeUnit.SECONDS))
             .pingInterval(20, TimeUnit.SECONDS)
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -179,22 +187,46 @@ object OnlineStreamProxy {
                 reqBuilder.header("Range", rangeHeader)
             }
 
-            val call = okHttpClient.newCall(reqBuilder.build())
-            activeCall = call
-            call.execute().use { resp ->
-                val statusMsg = resp.message.ifBlank { if (resp.code == 206) "Partial Content" else "OK" }
+            val req = reqBuilder.build()
+            var resp: okhttp3.Response? = null
+            var lastError: Throwable? = null
+            for (attempt in 0..1) {
+                val call = okHttpClient.newCall(req)
+                activeCall = call
+                try {
+                    val candidate = call.execute()
+                    if (attempt == 0 && candidate.code in 500..599) {
+                        candidate.close()
+                        okHttpClient.connectionPool.evictAll()
+                        continue
+                    }
+                    resp = candidate
+                    break
+                } catch (t: Throwable) {
+                    lastError = t
+                    if (attempt == 0 && !socket.isClosed) {
+                        okHttpClient.connectionPool.evictAll()
+                        continue
+                    }
+                }
+            }
+            if (resp == null) {
+                throw lastError ?: java.io.IOException("Upstream connection failed")
+            }
+            resp.use { response ->
+                val statusMsg = response.message.ifBlank { if (response.code == 206) "Partial Content" else "OK" }
                 val sb = StringBuilder(256)
-                sb.append("HTTP/1.1 ").append(resp.code).append(' ').append(statusMsg).append("\r\n")
-                resp.header("Content-Type")?.let { sb.append("Content-Type: ").append(it).append("\r\n") }
-                resp.header("Content-Length")?.let { sb.append("Content-Length: ").append(it).append("\r\n") }
-                resp.header("Content-Range")?.let { sb.append("Content-Range: ").append(it).append("\r\n") }
-                sb.append("Accept-Ranges: ").append(resp.header("Accept-Ranges") ?: "bytes").append("\r\n")
+                sb.append("HTTP/1.1 ").append(response.code).append(' ').append(statusMsg).append("\r\n")
+                response.header("Content-Type")?.let { sb.append("Content-Type: ").append(it).append("\r\n") }
+                response.header("Content-Length")?.let { sb.append("Content-Length: ").append(it).append("\r\n") }
+                response.header("Content-Range")?.let { sb.append("Content-Range: ").append(it).append("\r\n") }
+                sb.append("Accept-Ranges: ").append(response.header("Accept-Ranges") ?: "bytes").append("\r\n")
                 sb.append("Connection: close\r\n\r\n")
                 out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
                 out.flush()
 
                 if (method != "HEAD") {
-                    val bodyStream = resp.body?.byteStream()
+                    val bodyStream = response.body?.byteStream()
                     if (bodyStream != null) {
                         val buf = ByteArray(32 * 1024)
                         while (true) {

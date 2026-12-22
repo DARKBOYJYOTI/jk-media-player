@@ -122,6 +122,8 @@ class AudioPlayerService : Service() {
 
     private var pendingFallbackUrl: String? = null
     private var pendingFallbackHeaders: Map<String, String> = emptyMap()
+    private var retriedOnlineTrackId: Long = -1L
+    private var prefetchNextJob: kotlinx.coroutines.Job? = null
     private var consecutiveAutoSkipCount: Int = 0
     private var allowAutoSkipOnLoadFailure: Boolean = false
     private var partyPrepareJob: Job? = null
@@ -336,6 +338,7 @@ class AudioPlayerService : Service() {
             playerController?.encounteredError?.collect { err ->
                 if (err != null) {
                     val fallback = pendingFallbackUrl
+                    val curTrack = _currentTrack.value
                     if (!fallback.isNullOrBlank()) {
                         val fbHeaders = pendingFallbackHeaders
                         pendingFallbackUrl = null
@@ -345,10 +348,59 @@ class AudioPlayerService : Service() {
                             fallback,
                             fbHeaders
                         )
-                        playerController?.playMedia(proxiedFallback, Uri.parse(proxiedFallback), 0L, null, null, fbHeaders)
+                        playerController?.playMedia(proxiedFallback, Uri.parse(proxiedFallback), 0L, null, null, fbHeaders, audioOnly = true)
+                    } else if (
+                        curTrack != null &&
+                        com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(curTrack.path) &&
+                        !com.jk.mediaplayer.party.PlayPartyManager.isGuest() &&
+                        retriedOnlineTrackId != curTrack.id &&
+                        com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this@AudioPlayerService)
+                    ) {
+                        // One-time automatic fresh re-resolve on transient YouTube CDN / 403 / socket errors.
+                        retriedOnlineTrackId = curTrack.id
+                        val resumePosMs = (playerController?.currentTime?.value ?: 0L).coerceAtLeast(0L)
+                        requestLoadingSpinner(delayMs = 300L)
+                        extensionResolveJob?.cancel()
+                        extensionResolveJob = scope.launch(Dispatchers.IO) {
+                            com.jk.mediaplayer.extensions.MusicExtensionManager.invalidateCachedStream(curTrack.path)
+                            val refreshed = com.jk.mediaplayer.extensions.MusicExtensionManager.resolveStream(
+                                this@AudioPlayerService,
+                                curTrack.path,
+                                forceRefresh = true
+                            )
+                            withContext(Dispatchers.Main) {
+                                if (_currentTrack.value?.id != curTrack.id) return@withContext
+                                if (refreshed != null) {
+                                    val retryHeaders = buildMap {
+                                        refreshed.userAgent?.let { put("User-Agent", it) }
+                                    }
+                                    pendingFallbackUrl = refreshed.fallbackUrl
+                                    pendingFallbackHeaders = retryHeaders
+                                    val proxiedRetry = com.jk.mediaplayer.util.OnlineStreamProxy.wrapIfEligible(
+                                        refreshed.streamUrl,
+                                        retryHeaders
+                                    )
+                                    playerController?.playMedia(
+                                        proxiedRetry,
+                                        Uri.parse(proxiedRetry),
+                                        resumePosMs,
+                                        null,
+                                        null,
+                                        retryHeaders,
+                                        audioOnly = true
+                                    )
+                                } else {
+                                    clearLoadingSpinner()
+                                    if (tryAutoSkipUnplayableTrack("Skipped unavailable online track")) {
+                                        return@withContext
+                                    }
+                                    _playbackError.value = err
+                                }
+                            }
+                        }
                     } else {
                         clearLoadingSpinner()
-                        if (_currentTrack.value?.isRemoteTrack == true &&
+                        if (curTrack?.isRemoteTrack == true &&
                             tryAutoSkipUnplayableTrack("Skipped unavailable online track")
                         ) {
                             return@collect
@@ -963,6 +1015,28 @@ class AudioPlayerService : Service() {
         return true
     }
 
+    private fun scheduleNextOnlineTrackPrefetch() {
+        if (com.jk.mediaplayer.party.PlayPartyManager.isGuest()) return
+        prefetchNextJob?.cancel()
+        prefetchNextJob = scope.launch(Dispatchers.IO) {
+            delay(2_500L)
+            if (!com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this@AudioPlayerService)) return@launch
+            val tracks = _playlist.value
+            val nextIdx = currentIndex + 1
+            if (nextIdx !in tracks.indices) return@launch
+            val nextTrack = tracks[nextIdx]
+            if (!com.jk.mediaplayer.extensions.MusicExtensionManager.isExtensionPath(nextTrack.path)) return@launch
+            // Skip prefetch if already cached offline as a Liked song
+            if (com.jk.mediaplayer.data.OnlineLikedCacheManager.getCachedFile(this@AudioPlayerService, nextTrack.path) != null) {
+                return@launch
+            }
+            com.jk.mediaplayer.extensions.MusicExtensionManager.prefetchStream(
+                this@AudioPlayerService,
+                nextTrack.path
+            )
+        }
+    }
+
     private fun playCurrent(startPositionMs: Long = 0L) {
         acquireWakeLock()
         pendingSyncedTrackReload = false
@@ -976,6 +1050,9 @@ class AudioPlayerService : Service() {
         _playbackError.value = null
         pendingFallbackUrl = null
         pendingFallbackHeaders = emptyMap()
+        retriedOnlineTrackId = -1L
+        prefetchNextJob?.cancel()
+        prefetchNextJob = null
         lastPlayStartTime = System.currentTimeMillis()
         extensionResolveJob?.cancel()
         extensionResolveJob = null
@@ -1162,6 +1239,7 @@ class AudioPlayerService : Service() {
                             prefsManager.recordRemoteTrackPlayed(updatedTrack)
                         }
                     maybePopulateExtensionRadioQueue(updatedTrack)
+                    scheduleNextOnlineTrackPrefetch()
                 }
             }
             return
