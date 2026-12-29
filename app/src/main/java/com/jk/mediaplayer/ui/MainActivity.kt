@@ -772,6 +772,7 @@ fun MusicAppRoot(
             trackWaitingForPermission?.let { deletedTrack ->
                 val wasPlayingThis = currentTrack?.id == deletedTrack.id
                 tracks = tracks.filterNot { it.id == deletedTrack.id }
+                MediaScanner.cachedMusic = tracks
                 audioService?.removeFromPlaylist(deletedTrack.id)
                 if (wasPlayingThis && audioService?.playlist?.value?.isEmpty() == true) {
                     coroutineScope.launch { playerExpansionProgress.snapTo(0f) }
@@ -1387,6 +1388,7 @@ fun MusicAppRoot(
                                     onDeleted = {
                                         val wasPlayingThis = currentTrack?.id == toDelete.id
                                         tracks = tracks.filterNot { it.id == toDelete.id }
+                                        MediaScanner.cachedMusic = tracks
                                         audioService?.removeFromPlaylist(toDelete.id)
                                         if (wasPlayingThis && audioService?.playlist?.value?.isEmpty() == true) {
                                             coroutineScope.launch { playerExpansionProgress.snapTo(0f) }

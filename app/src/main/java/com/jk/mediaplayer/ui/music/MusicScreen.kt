@@ -381,6 +381,19 @@ fun MusicScreen(
                 albums = computedAlbums
                 folders = computedFolders
                 recentlyAddedTracks = computedRecent
+
+                // Keep any open detail view in sync when tracks are deleted, edited, blacklisted, or rescanned.
+                selectedFolder?.let { cur ->
+                    selectedFolder = computedFolders.firstOrNull { it.path == cur.path }
+                }
+                selectedArtist?.let { cur ->
+                    selectedArtist = computedArtists.firstOrNull { it.name.equals(cur.name, ignoreCase = true) }
+                }
+                selectedAlbum?.let { cur ->
+                    if (!cur.isRemoteAlbum) {
+                        selectedAlbum = computedAlbums.firstOrNull { it.name.equals(cur.name, ignoreCase = true) }
+                    }
+                }
             }
         }
     }
@@ -932,7 +945,7 @@ fun MusicScreen(
                         val activePl = selectedPlaylist ?: lastPlaylist
                         if (activePl != null) {
                         val currentSelectedName = activePl.first
-                        val currentSelectedTracks = remember(activePl, tracks, likedTracks, homeShelves) {
+                        val currentSelectedTracks = remember(activePl, tracks, likedTracks, homeShelves, playlistVersion) {
                             if (currentSelectedName.equals("Ringtones", ignoreCase = true)) {
                                 val customPl = prefsManager.getCustomPlaylists().firstOrNull { it.name.equals("Ringtones", ignoreCase = true) }
                                 val ids: List<Long> = customPl?.trackIds ?: emptyList()
@@ -948,7 +961,15 @@ fun MusicScreen(
                             } else if (currentSelectedName.equals("Most Played", ignoreCase = true)) {
                                 homeShelves.mostPlayedTracks
                             } else {
-                                activePl.second
+                                val customPl = prefsManager.getCustomPlaylists()
+                                    .firstOrNull { it.name.equals(currentSelectedName, ignoreCase = true) }
+                                if (customPl != null) {
+                                    val byId = tracks.associateBy { it.id }
+                                    customPl.trackIds.mapNotNull { id -> byId[id] }
+                                } else {
+                                    val liveIds = tracks.map { it.id }.toHashSet()
+                                    activePl.second.filter { it.isRemoteTrack || it.id in liveIds }
+                                }
                             }
                         }
                         PlaylistTracksView(
@@ -1540,12 +1561,18 @@ fun HomeSectionView(
         }
     }
 
-    LaunchedEffect(selectedMoodChip, isOnline) {
+    var lastMoodRefreshSeed by remember { mutableIntStateOf(refreshSeed) }
+    LaunchedEffect(selectedMoodChip, isOnline, refreshSeed) {
+        val isManualRefresh = refreshSeed != lastMoodRefreshSeed
+        if (isManualRefresh) {
+            lastMoodRefreshSeed = refreshSeed
+            moodTracksByParams = emptyMap()
+        }
         val chip = selectedMoodChip ?: run {
             isLoadingMoodTracks = false
             return@LaunchedEffect
         }
-        if (moodTracksByParams[chip.params]?.isNotEmpty() == true) {
+        if (!isManualRefresh && moodTracksByParams[chip.params]?.isNotEmpty() == true) {
             isLoadingMoodTracks = false
             return@LaunchedEffect
         }

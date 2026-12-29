@@ -324,6 +324,13 @@ fun VideoAppRoot(
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var lastResumeScanMs by remember { mutableLongStateOf(0L) }
+    val applyFreshVideoFolders: (List<VideoFolder>) -> Unit = { fresh ->
+        videoFolders = fresh
+        val currentOpenPath = selectedVideoFolder?.path
+        if (currentOpenPath != null) {
+            selectedVideoFolder = fresh.firstOrNull { it.path == currentOpenPath }
+        }
+    }
     DisposableEffect(lifecycleOwner, hasPermission) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && hasPermission) {
@@ -333,7 +340,7 @@ fun VideoAppRoot(
                     refreshScope.launch {
                         val newFolders = MediaScanner.scanVideos(context)
                         if (newFolders != videoFolders) {
-                            videoFolders = newFolders
+                            applyFreshVideoFolders(newFolders)
                         }
                     }
                 }
@@ -417,8 +424,11 @@ fun VideoAppRoot(
                         onThemeChange = onThemeChange,
                         onRefreshLibrary = {
                             refreshScope.launch {
-                                videoFolders = MediaScanner.scanVideos(context)
+                                applyFreshVideoFolders(MediaScanner.scanVideos(context))
                             }
+                        },
+                        onRescanLibrary = {
+                            applyFreshVideoFolders(MediaScanner.scanVideos(context))
                         }
                     )
 
@@ -439,9 +449,7 @@ fun VideoAppRoot(
                                 onVideoClick = { video, list -> onPlayVideo(video, list) },
                                 onRefreshLibrary = {
                                     refreshScope.launch {
-                                        val fresh = MediaScanner.scanVideos(context)
-                                        videoFolders = fresh
-                                        selectedVideoFolder = fresh.firstOrNull { it.path == selectedVideoFolder?.path }
+                                        applyFreshVideoFolders(MediaScanner.scanVideos(context))
                                     }
                                 }
                             )
@@ -463,7 +471,7 @@ fun VideoAppRoot(
                             },
                             onRefreshLibrary = {
                                 refreshScope.launch {
-                                    videoFolders = MediaScanner.scanVideos(context)
+                                    applyFreshVideoFolders(MediaScanner.scanVideos(context))
                                 }
                             },
                             onBack = { showSearchPage = false }
@@ -482,7 +490,7 @@ fun VideoAppRoot(
                             videoFolders = videoFolders,
                             onRescanLibrary = {
                                 refreshScope.launch {
-                                    videoFolders = MediaScanner.scanVideos(context)
+                                    applyFreshVideoFolders(MediaScanner.scanVideos(context))
                                 }
                             },
                             onBack = { showSettingsPage = false }

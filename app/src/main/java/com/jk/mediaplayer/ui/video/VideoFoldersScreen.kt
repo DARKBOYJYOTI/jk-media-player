@@ -69,7 +69,8 @@ fun VideoFoldersScreen(
     onOpenThemeDialog: () -> Unit = {},
     currentThemeMode: String = "SYSTEM",
     onThemeChange: (String) -> Unit = {},
-    onRefreshLibrary: (() -> Unit)? = null
+    onRefreshLibrary: (() -> Unit)? = null,
+    onRescanLibrary: (suspend () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val prefsManager = remember { PreferencesManager(context) }
@@ -103,6 +104,7 @@ fun VideoFoldersScreen(
     var detailsVideo by remember { mutableStateOf<VideoItem?>(null) }
     var deleteConfirmVideo by remember { mutableStateOf<VideoItem?>(null) }
     val deleteVideoAction = rememberVideoDeleteAction { onRefreshLibrary?.invoke() }
+    val deleteFolderAction = rememberFolderDeleteAction { onRefreshLibrary?.invoke() }
     var blacklistConfirmVideo by remember { mutableStateOf<VideoItem?>(null) }
 
     var actionFolder by remember { mutableStateOf<VideoFolder?>(null) }
@@ -394,7 +396,11 @@ fun VideoFoldersScreen(
                     refreshScope.launch {
                         val startedAt = System.currentTimeMillis()
                         try {
-                            onRefreshLibrary?.invoke()
+                            if (onRescanLibrary != null) {
+                                onRescanLibrary()
+                            } else {
+                                onRefreshLibrary?.invoke()
+                            }
                         } catch (e: Exception) {
                         }
                         val elapsed = System.currentTimeMillis() - startedAt
@@ -848,9 +854,7 @@ fun VideoFoldersScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        deleteFolderFiles(context, targetFolder) {
-                            onRefreshLibrary?.invoke()
-                        }
+                        deleteFolderAction(context, targetFolder)
                         deleteConfirmFolder = null
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -1538,18 +1542,153 @@ private fun VideoSettingsDialog(
     }
 }
 
+private val PROTECTED_ROOT_FOLDER_NAMES = setOf(
+    "download", "downloads", "dcim", "camera", "movies", "pictures",
+    "music", "documents", "android", "alarms", "notifications", "podcasts", "ringtones"
+)
+
+private fun isProtectedRootFolder(dir: File): Boolean {
+    val extRoot = try {
+        android.os.Environment.getExternalStorageDirectory().canonicalPath
+    } catch (_: Exception) {
+        "/storage/emulated/0"
+    }
+    val canonical = try {
+        dir.canonicalPath
+    } catch (_: Exception) {
+        dir.absolutePath
+    }
+    if (canonical == extRoot || canonical == "/" || canonical == "/storage" || canonical == "/storage/emulated") {
+        return true
+    }
+    val parentCanonical = try {
+        dir.parentFile?.canonicalPath
+    } catch (_: Exception) {
+        dir.parent
+    }
+    if (parentCanonical == extRoot && dir.name.lowercase() in PROTECTED_ROOT_FOLDER_NAMES) {
+        return true
+    }
+    // Also protect DCIM/Camera directly
+    if (dir.name.equals("Camera", ignoreCase = true) &&
+        dir.parentFile?.name.equals("DCIM", ignoreCase = true) &&
+        dir.parentFile?.parentFile?.canonicalPath == extRoot
+    ) {
+        return true
+    }
+    return false
+}
+
+private fun tryDeleteEmptyFolderDir(context: Context, folderPath: String): Boolean {
+    if (folderPath.isBlank()) return false
+    val dir = File(folderPath)
+    if (!dir.exists() || !dir.isDirectory) return false
+    if (isProtectedRootFolder(dir)) return false
+    val remaining = dir.listFiles()
+    if (!remaining.isNullOrEmpty()) return false
+    val deleted = try {
+        dir.delete()
+    } catch (_: Exception) {
+        false
+    }
+    if (deleted) {
+        try {
+            context.contentResolver.delete(
+                android.provider.MediaStore.Files.getContentUri("external"),
+                "${android.provider.MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(dir.absolutePath)
+            )
+        } catch (_: Exception) {}
+    }
+    return deleted
+}
+
+@Composable
+private fun rememberFolderDeleteAction(onDeleted: () -> Unit): (Context, VideoFolder) -> Unit {
+    val context = LocalContext.current
+    var pendingFolder by remember { mutableStateOf<VideoFolder?>(null) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val folder = pendingFolder
+        pendingFolder = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && folder != null) {
+            val dirDeleted = tryDeleteEmptyFolderDir(context, folder.path)
+            val count = folder.videos.size
+            if (dirDeleted) {
+                AppToast.show("Deleted folder \"${folder.name}\" ($count videos)")
+            } else {
+                AppToast.show("Deleted $count videos from ${folder.name}")
+            }
+            onDeleted()
+        } else if (folder != null) {
+            AppToast.show("Delete cancelled")
+        }
+    }
+    return remember(launcher) {
+        { ctx, folder ->
+            val uris = folder.videos.map { it.uri }
+            val pendingIntent = if (
+                uris.isNotEmpty() &&
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                !android.os.Environment.isExternalStorageManager()
+            ) {
+                try {
+                    android.provider.MediaStore.createDeleteRequest(ctx.contentResolver, uris)
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            if (pendingIntent != null) {
+                pendingFolder = folder
+                launcher.launch(
+                    androidx.activity.result.IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                )
+            } else {
+                deleteFolderFiles(ctx, folder, onDeleted)
+            }
+        }
+    }
+}
+
 private fun deleteFolderFiles(context: Context, folder: VideoFolder, onDeleted: () -> Unit) {
     try {
         var count = 0
         folder.videos.forEach { video ->
             try {
-                File(video.path).delete()
-                context.contentResolver.delete(video.uri, null, null)
-                count++
+                var removed = false
+                val file = File(video.path)
+                if (file.exists() && file.delete()) {
+                    removed = true
+                }
+                val rows = try {
+                    context.contentResolver.delete(video.uri, null, null)
+                } catch (_: Exception) {
+                    0
+                }
+                if (rows > 0) removed = true
+                if (removed) count++
             } catch (_: Exception) {}
         }
-        AppToast.show("Deleted $count videos from ${folder.name}")
-        onDeleted()
+        val dirDeleted = tryDeleteEmptyFolderDir(context, folder.path)
+        when {
+            dirDeleted -> AppToast.show("Deleted folder \"${folder.name}\" ($count videos)")
+            count > 0 -> {
+                val dir = File(folder.path)
+                val hasOtherFiles = dir.exists() && !dir.listFiles().isNullOrEmpty()
+                if (hasOtherFiles && !isProtectedRootFolder(dir)) {
+                    AppToast.show("Deleted $count videos from ${folder.name} (other files kept)")
+                } else {
+                    AppToast.show("Deleted $count videos from ${folder.name}")
+                }
+            }
+            else -> AppToast.show("Could not delete videos from ${folder.name}")
+        }
+        if (count > 0 || dirDeleted) {
+            onDeleted()
+        }
     } catch (e: Exception) {
         AppToast.show("Delete failed: ${e.message}")
     }
