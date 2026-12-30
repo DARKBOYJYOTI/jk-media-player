@@ -101,7 +101,9 @@ class LibVlcController(
     // Live offline-video scrubbing state (throttled keyframe seeks via setTime(target, fast = true))
     @Volatile private var isScrubbingActive: Boolean = false
     @Volatile private var isScrubMuted: Boolean = false
+    @Volatile private var scrubWasPlaying: Boolean = false
     private var scrubUnmuteJob: Job? = null
+    private var scrubTrailingJob: Job? = null
     private var lastScrubIssuedRt: Long = 0L
     private var lastScrubTargetMs: Long = -1L
     // Seek latency tracking for Play Party: VLC setTime() is async, audio reappears later.
@@ -223,7 +225,7 @@ class LibVlcController(
                 _isBuffering.value = false
                 lastTimeChangedPosMs = -1L
                 lastTimeChangedAtRealtimeMs = 0L
-                if (!isSwitchingMedia) {
+                if (!isSwitchingMedia && !isScrubbingActive) {
                     _isPlaying.value = false
                     stopProgressUpdates()
                     mediaPlayer?.time?.takeIf { it >= 0L }?.let { _currentTime.value = it }
@@ -1478,10 +1480,11 @@ class LibVlcController(
 
     /**
      * Live keyframe scrub for offline/local videos during active finger drag (horizontal gesture or
-     * bottom timebar). Mutes native LibVLC audio output while scrubbing (without touching
-     * [lastRequestedVolume]), throttles native LibVLC fast seeks (`setTime(target, true)`) so the
-     * decoder queue never stalls, suppresses the loading/buffering overlay mid-drag, and avoids
-     * polluting Play Party seek-latency telemetry. Call [endScrub] when the drag finishes or cancels.
+     * bottom timebar). Pauses native playback while dragging so background decoding never races with
+     * keyframe seeks (prevents frame blinking on HEVC/x265 MKV), mutes native LibVLC audio output
+     * without touching [lastRequestedVolume], throttles fast seeks (`setTime(target, true)`) with a
+     * trailing catch-up seek, suppresses the buffering overlay mid-drag, and avoids polluting Play
+     * Party seek-latency telemetry. Call [endScrub] when the drag finishes or cancels.
      */
     fun scrubSeek(timeMs: Long) {
         val player = mediaPlayer ?: return
@@ -1502,7 +1505,14 @@ class LibVlcController(
             } catch (_: Throwable) {}
         }
 
-        isScrubbingActive = true
+        if (!isScrubbingActive) {
+            val wasPlayingNow = try { player.isPlaying && !pendingPause } catch (_: Exception) { false }
+            scrubWasPlaying = wasPlayingNow
+            isScrubbingActive = true
+            if (wasPlayingNow) {
+                try { player.pause() } catch (_: Throwable) {}
+            }
+        }
         pendingSeekTargetMs = target
         pendingSeekStartedAtMs = nowRt
         _currentTime.value = target
@@ -1510,36 +1520,65 @@ class LibVlcController(
         bufferingJob = null
         _isBuffering.value = false
 
+        val elapsed = nowRt - lastScrubIssuedRt
         val shouldDispatch = lastScrubIssuedRt == 0L ||
-            ((nowRt - lastScrubIssuedRt) >= 120L && kotlin.math.abs(target - lastScrubTargetMs) >= 350L)
+            (elapsed >= 280L && kotlin.math.abs(target - lastScrubTargetMs) >= 900L)
         if (shouldDispatch) {
-            lastScrubIssuedRt = nowRt
-            lastScrubTargetMs = target
-            lastSeekIssuedRt = nowRt
-            seekMeasureRt = 0L
-            lastTimeChangedPosMs = -1L
-            lastTimeChangedAtRealtimeMs = 0L
-            try {
-                player.setTime(target, true)
-            } catch (_: Exception) {}
+            scrubTrailingJob?.cancel()
+            scrubTrailingJob = null
+            dispatchScrubPreviewSeek(player, target, nowRt)
+        } else if (kotlin.math.abs(target - lastScrubTargetMs) >= 350L) {
+            // Trailing catch-up so stopping the finger mid-drag still shows the latest frame.
+            scrubTrailingJob?.cancel()
+            val waitMs = (280L - elapsed).coerceIn(60L, 280L)
+            scrubTrailingJob = progressScope.launch {
+                delay(waitMs)
+                if (!isScrubbingActive) return@launch
+                val latestTarget = pendingSeekTargetMs ?: return@launch
+                val p = mediaPlayer ?: return@launch
+                if (p.media == null) return@launch
+                if (kotlin.math.abs(latestTarget - lastScrubTargetMs) >= 350L) {
+                    dispatchScrubPreviewSeek(p, latestTarget, SystemClock.elapsedRealtime())
+                }
+            }
         }
+    }
+
+    private fun dispatchScrubPreviewSeek(player: MediaPlayer, target: Long, nowRt: Long) {
+        lastScrubIssuedRt = nowRt
+        lastScrubTargetMs = target
+        lastSeekIssuedRt = nowRt
+        seekMeasureRt = 0L
+        lastTimeChangedPosMs = -1L
+        lastTimeChangedAtRealtimeMs = 0L
+        try {
+            player.setTime(target, true)
+        } catch (_: Exception) {}
     }
 
     /**
      * Ends an active live scrub session. When [finalTimeMs] is provided, issues a final exact seek
-     * (`fast = false`) and unmutes audio cleanly once the seek buffer flushes (~90ms) so no stale
-     * scrub audio blip leaks on release.
+     * (`fast = false`), resumes native playback if the video was playing before the drag started,
+     * and unmutes audio cleanly once the seek buffer flushes (~90ms).
      */
     fun endScrub(finalTimeMs: Long? = null) {
         val wasMuted = isScrubMuted
+        val shouldResume = scrubWasPlaying && !pendingPause
+        scrubWasPlaying = false
         isScrubbingActive = false
+        scrubTrailingJob?.cancel()
+        scrubTrailingJob = null
         lastScrubIssuedRt = 0L
         lastScrubTargetMs = -1L
         scrubUnmuteJob?.cancel()
         scrubUnmuteJob = null
-        val isPlayingNow = mediaPlayer?.isPlaying == true
+        val player = mediaPlayer
+        val isPlayingNow = shouldResume || (player?.isPlaying == true)
         if (finalTimeMs != null) {
             seekToInternal(finalTimeMs, keepScrubMute = wasMuted && isPlayingNow)
+            if (shouldResume && player != null && player.media != null) {
+                try { player.play() } catch (_: Throwable) {}
+            }
             if (wasMuted) {
                 if (isPlayingNow) {
                     scrubUnmuteJob = progressScope.launch {
@@ -1558,10 +1597,15 @@ class LibVlcController(
                     }
                 }
             }
-        } else if (wasMuted) {
-            isScrubMuted = false
-            if (!pendingPause && !isPausedAtZeroVolume) {
-                try { mediaPlayer?.volume = lastRequestedVolume } catch (_: Throwable) {}
+        } else {
+            if (shouldResume && player != null && player.media != null) {
+                try { player.play() } catch (_: Throwable) {}
+            }
+            if (wasMuted) {
+                isScrubMuted = false
+                if (!pendingPause && !isPausedAtZeroVolume) {
+                    try { mediaPlayer?.volume = lastRequestedVolume } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -1572,6 +1616,9 @@ class LibVlcController(
 
     private fun seekToInternal(timeMs: Long, keepScrubMute: Boolean) {
         isScrubbingActive = false
+        scrubWasPlaying = false
+        scrubTrailingJob?.cancel()
+        scrubTrailingJob = null
         lastScrubIssuedRt = 0L
         lastScrubTargetMs = -1L
         if (!keepScrubMute && isScrubMuted) {
@@ -1625,7 +1672,10 @@ class LibVlcController(
         pendingResumePositionMs = 0L
         pendingSeekTargetMs = null
         isScrubbingActive = false
+        scrubWasPlaying = false
         isScrubMuted = false
+        scrubTrailingJob?.cancel()
+        scrubTrailingJob = null
         scrubUnmuteJob?.cancel()
         scrubUnmuteJob = null
         lastScrubIssuedRt = 0L
