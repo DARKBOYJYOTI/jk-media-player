@@ -348,6 +348,7 @@ class AudioPlayerService : Service() {
                             fallback,
                             fbHeaders
                         )
+                        loadedMediaTrackId = curTrack?.id ?: -1L
                         playerController?.playMedia(proxiedFallback, Uri.parse(proxiedFallback), 0L, null, null, fbHeaders, audioOnly = true)
                     } else if (
                         curTrack != null &&
@@ -358,6 +359,7 @@ class AudioPlayerService : Service() {
                     ) {
                         // One-time automatic fresh re-resolve on transient YouTube CDN / 403 / socket errors.
                         retriedOnlineTrackId = curTrack.id
+                        loadedMediaTrackId = -1L
                         val resumePosMs = (playerController?.currentTime?.value ?: 0L).coerceAtLeast(0L)
                         requestLoadingSpinner(delayMs = 300L)
                         extensionResolveJob?.cancel()
@@ -380,6 +382,7 @@ class AudioPlayerService : Service() {
                                         refreshed.streamUrl,
                                         retryHeaders
                                     )
+                                    loadedMediaTrackId = curTrack.id
                                     playerController?.playMedia(
                                         proxiedRetry,
                                         Uri.parse(proxiedRetry),
@@ -391,6 +394,8 @@ class AudioPlayerService : Service() {
                                     )
                                 } else {
                                     clearLoadingSpinner()
+                                    loadedMediaTrackId = -1L
+                                    pendingSyncedTrackReload = true
                                     if (tryAutoSkipUnplayableTrack("Skipped unavailable online track")) {
                                         return@withContext
                                     }
@@ -400,6 +405,8 @@ class AudioPlayerService : Service() {
                         }
                     } else {
                         clearLoadingSpinner()
+                        loadedMediaTrackId = -1L
+                        pendingSyncedTrackReload = true
                         if (curTrack?.isRemoteTrack == true &&
                             tryAutoSkipUnplayableTrack("Skipped unavailable online track")
                         ) {
@@ -499,6 +506,14 @@ class AudioPlayerService : Service() {
      */
     @Volatile private var pendingSyncedTrackReload = false
     @Volatile private var pendingResumePositionMs: Long = 0L
+    @Volatile private var loadedMediaTrackId: Long = -1L
+
+    private fun needsTrackReload(): Boolean {
+        val cur = _currentTrack.value ?: return false
+        return pendingSyncedTrackReload ||
+            playerController?.mediaPlayer?.media == null ||
+            loadedMediaTrackId != cur.id
+    }
 
     private fun applyExternalSyncedSession() {
         scope.launch(Dispatchers.IO) {
@@ -624,7 +639,7 @@ class AudioPlayerService : Service() {
                 override fun onPlay() {
                     if (playerController?.isPlaying?.value == true) return
                     resumeOnFocusGain = false
-                    if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+                    if (needsTrackReload()) {
                         val resumePos = pendingResumePositionMs.coerceAtLeast(0L)
                         pendingSyncedTrackReload = false
                         pendingResumePositionMs = 0L
@@ -651,7 +666,7 @@ class AudioPlayerService : Service() {
                 }
 
                 override fun onSeekTo(pos: Long) {
-                    if (pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) {
+                    if (needsTrackReload()) {
                         pendingResumePositionMs = pos.coerceAtLeast(0L)
                         playerController?.setRestoredProgress(pendingResumePositionMs)
                         updatePlaybackState(false, pendingResumePositionMs)
@@ -907,6 +922,7 @@ class AudioPlayerService : Service() {
                         resolved.streamUrl,
                         headers
                     )
+                    loadedMediaTrackId = updatedItem.id
                     playerController?.playMedia(
                         proxiedExtUrl,
                         Uri.parse(proxiedExtUrl),
@@ -921,6 +937,7 @@ class AudioPlayerService : Service() {
             return
         }
 
+        loadedMediaTrackId = streamItem.id
         playerController?.playMedia(trimmedUrl, streamUri, 0L, username, password, audioOnly = true)
         updateTrackMetadataAndNotification(streamItem, isPlaying = true)
     }
@@ -1041,6 +1058,7 @@ class AudioPlayerService : Service() {
         acquireWakeLock()
         pendingSyncedTrackReload = false
         pendingResumePositionMs = 0L
+        loadedMediaTrackId = -1L
         val cleanStartPos = startPositionMs.coerceAtLeast(0L)
         com.jk.mediaplayer.data.OnlineLikedCacheManager.onUserPlaybackStarted()
         val tracks = _playlist.value
@@ -1097,6 +1115,7 @@ class AudioPlayerService : Service() {
                 pendingFallbackHeaders = emptyMap()
                 updatePlaybackState(isPlaying = true, customPosition = cleanStartPos, buffering = false)
                 updateTrackMetadataAndNotification(track, isPlaying = true)
+                loadedMediaTrackId = track.id
                 playerController?.playMedia(
                     cachedOfflineFile.absolutePath,
                     Uri.fromFile(cachedOfflineFile),
@@ -1117,6 +1136,8 @@ class AudioPlayerService : Service() {
             }
 
             if (!com.jk.mediaplayer.util.NetworkMonitor.isOnlineNow(this)) {
+                loadedMediaTrackId = -1L
+                pendingSyncedTrackReload = true
                 if (tryAutoSkipUnplayableTrack("No internet — skipped online track", offlineSkip = true)) {
                     return
                 }
@@ -1141,6 +1162,8 @@ class AudioPlayerService : Service() {
                     if (_currentTrack.value?.id != track.id) return@withContext
                     if (resolved == null) {
                         clearLoadingSpinner()
+                        loadedMediaTrackId = -1L
+                        pendingSyncedTrackReload = true
                         if (tryAutoSkipUnplayableTrack("Could not load online track — skipping to next")) {
                             return@withContext
                         }
@@ -1198,6 +1221,7 @@ class AudioPlayerService : Service() {
                                     resolved.streamUrl,
                                     headers
                                 )
+                                loadedMediaTrackId = updatedTrack.id
                                 playerController?.playMedia(
                                     proxiedHostUrl,
                                     Uri.parse(proxiedHostUrl),
@@ -1221,6 +1245,7 @@ class AudioPlayerService : Service() {
                             resolved.streamUrl,
                             headers
                         )
+                        loadedMediaTrackId = updatedTrack.id
                         playerController?.playMedia(
                             proxiedUrl,
                             Uri.parse(proxiedUrl),
@@ -1261,6 +1286,7 @@ class AudioPlayerService : Service() {
                     hostFirstAudioDeferred = warmDef
                     partyWarmMuted = true
                     playerController?.setVolume(0)
+                    loadedMediaTrackId = track.id
                     playerController?.playMedia(
                         track.path,
                         track.uri,
@@ -1278,6 +1304,7 @@ class AudioPlayerService : Service() {
             }
             return
         }
+        loadedMediaTrackId = track.id
         playerController?.playMedia(track.path, track.uri, cleanStartPos, audioOnly = true)
         updateTrackMetadataAndNotification(track, isPlaying = true)
 
@@ -1484,7 +1511,7 @@ class AudioPlayerService : Service() {
     }
 
     fun seekTo(timeMs: Long) {
-        if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+        if (needsTrackReload()) {
             pendingResumePositionMs = timeMs.coerceAtLeast(0L)
             playerController?.setRestoredProgress(pendingResumePositionMs)
             updatePlaybackState(false, pendingResumePositionMs, buffering = false)
@@ -2040,7 +2067,7 @@ class AudioPlayerService : Service() {
         // A direct user command supersedes any automatic focus-gain resume, including pause.
         resumeOnFocusGain = false
         // Restored or web-synced session: load the active track instead of resuming stale media.
-        if ((pendingSyncedTrackReload || playerController?.mediaPlayer?.media == null) && _currentTrack.value != null) {
+        if (needsTrackReload()) {
             val resumePos = pendingResumePositionMs.coerceAtLeast(0L)
             pendingSyncedTrackReload = false
             pendingResumePositionMs = 0L
